@@ -3,7 +3,8 @@ import { resolve } from 'node:path'
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { buildCampus } from '../src/builders/campus'
-import { getFloorHeight, FOUNDATION_DEPTH } from '../src/builders/building'
+import { buildBuilding, createBuildingMaterials, getFloorHeight, FOUNDATION_DEPTH } from '../src/builders/building'
+import { createBuildContext } from '../src/core/build-context'
 import { parseCampusGeoJSON, type CampusData } from '../src/core/campus-schema'
 import { CollisionWorld, type Collider } from '../src/core/collision'
 import { createDevSatelliteOverlay } from '../src/core/dev-overlay'
@@ -221,7 +222,31 @@ describe('buildCampus (real data)', () => {
     )
     const hits = raycaster.intersectObjects(built.groundGroup.children, true)
     expect(hits.length).toBeGreaterThanOrEqual(2)
-    expect(hits[0].object.name).toContain('green')
+    expect(hits[0].object.name).toBe('ground-greens-infield')
+    expect(hits[1].object.name).toBe('ground-plazas')
+
+    const findMat = (name: string) => {
+      const mesh = built.groundGroup.children.find(
+        (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === name,
+      )
+      expect(mesh).toBeDefined()
+      return mesh!.material as THREE.MeshStandardMaterial
+    }
+    const greenMat = findMat('ground-greens')
+    const waterMat = findMat('ground-waters')
+    const plazaMat = findMat('ground-plazas')
+    const infieldMat = findMat('ground-greens-infield')
+    const roadMat = findMat('ground-roads')
+
+    // polygonOffset 顺序严格对齐 yBias：green < water < plaza < infield-green < road
+    expect(greenMat.polygonOffsetFactor).toBeGreaterThan(waterMat.polygonOffsetFactor)
+    expect(waterMat.polygonOffsetFactor).toBeGreaterThan(plazaMat.polygonOffsetFactor)
+    expect(plazaMat.polygonOffsetFactor).toBeGreaterThan(infieldMat.polygonOffsetFactor)
+    expect(infieldMat.polygonOffsetFactor).toBeGreaterThan(roadMat.polygonOffsetFactor)
+    expect(greenMat.polygonOffsetUnits).toBeGreaterThan(waterMat.polygonOffsetUnits)
+    expect(waterMat.polygonOffsetUnits).toBeGreaterThan(plazaMat.polygonOffsetUnits)
+    expect(plazaMat.polygonOffsetUnits).toBeGreaterThan(infieldMat.polygonOffsetUnits)
+    expect(infieldMat.polygonOffsetUnits).toBeGreaterThan(roadMat.polygonOffsetUnits)
   })
 })
 
@@ -393,11 +418,126 @@ describe('buildCampus (synthetic scenarios)', () => {
     const wallMesh = built.buildingsGroup.children.find(
       (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.userData.heightSource === 'confirmed',
     )
+    const roofMesh = built.buildingsGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.userData.roof === 'gable',
+    )
     expect(wallMesh).toBeDefined()
+    expect(roofMesh).toBeDefined()
     wallMesh!.geometry.computeBoundingBox()
+    roofMesh!.geometry.computeBoundingBox()
     expect(wallMesh!.geometry.boundingBox!.min.y).toBeCloseTo(-2 - FOUNDATION_DEPTH, 4)
-    // 6 层宿舍（每层 3.1 m）墙高 = 18.6 m，顶部相对最高角/最低角基准
-    expect(wallMesh!.geometry.boundingBox!.max.y).toBeGreaterThanOrEqual(2 + 6 * 3.1 - 4.1)
+    // 6 层宿舍（每层 3.1 m）墙高 = 18.6 m，顶部相对最高角基准 = 2 + 18.6 = 20.6
+    const expectedTopY = 2 + 6 * 3.1
+    expect(wallMesh!.geometry.boundingBox!.max.y).toBeCloseTo(expectedTopY, 4)
+    // 双坡屋顶底面紧贴墙顶，禁止出现悬空缝隙
+    expect(roofMesh!.geometry.boundingBox!.min.y).toBeCloseTo(expectedTopY, 4)
+  })
+
+  it('does not bridge narrow-notch concave footprints (fillRatio ≈ 0.85) with gable or chuanxi-hip roofs', () => {
+    const terrain = createFlatTerrain(0)
+    const narrowNotchU = [
+      { x: -10, z: -10 },
+      { x: -3, z: -10 },
+      { x: -3, z: 0 },
+      { x: 3, z: 0 },
+      { x: 3, z: -10 },
+      { x: 10, z: -10 },
+      { x: 10, z: 10 },
+      { x: -10, z: 10 },
+    ]
+    for (const roof of ['gable', 'chuanxi-hip'] as const) {
+      const collision = new CollisionWorld(8)
+      const data: CampusData = {
+        origin: { lat: 30.89104, lon: 103.59456 },
+        buildings: [
+          {
+            id: `b-narrow-${roof}`,
+            name: '窄缺口凹楼',
+            aliases: [],
+            ring: narrowNotchU,
+            center: { x: 0, z: 5 },
+            floors: 3,
+            heightSource: 'confirmed',
+            style: roof === 'chuanxi-hip' ? 'chuanxi' : 'academic',
+            roof,
+          },
+        ],
+        roads: [],
+        waters: [],
+        plazas: [],
+        greens: [],
+        landmarks: [],
+      }
+
+      const built = buildCampus({ data, terrain, collision, quality: 'high' })
+      expect(collision.isBlocked(0, -5, 0.35, 1)).toBe(false)
+      const raycaster = new THREE.Raycaster(
+        new THREE.Vector3(0, 50, -5),
+        new THREE.Vector3(0, -1, 0),
+      )
+      expect(raycaster.intersectObjects(built.buildingsGroup.children, true).length).toBe(0)
+    }
+  })
+
+  it('defers disposing temporary BufferGeometries until after ctx.finish()', () => {
+    const terrain = createFlatTerrain(0)
+    const rawCtx = createBuildContext({ name: 'defer-check' })
+    const registered: THREE.BufferGeometry[] = []
+    const disposedBeforeFinish: THREE.BufferGeometry[] = []
+    const disposables: THREE.BufferGeometry[] = []
+
+    const spy = vi.spyOn(THREE.BufferGeometry.prototype, 'dispose').mockImplementation(function (
+      this: THREE.BufferGeometry,
+    ) {
+      if (registered.includes(this)) {
+        disposedBeforeFinish.push(this)
+      }
+      return THREE.EventDispatcher.prototype.dispatchEvent.call(this, { type: 'dispose' })
+    })
+
+    const wrappedCtx = {
+      ...rawCtx,
+      mesh: (...args: Parameters<typeof rawCtx.mesh>) => {
+        registered.push(args[0])
+        return rawCtx.mesh(...args)
+      },
+    }
+
+    const materials = createBuildingMaterials('high')
+    buildBuilding({
+      building: {
+        id: 'b-hip-dispose',
+        name: '歇山楼',
+        aliases: [],
+        ring: [
+          { x: -10, z: -6 },
+          { x: 10, z: -6 },
+          { x: 10, z: 6 },
+          { x: -10, z: 6 },
+        ],
+        center: { x: 0, z: 0 },
+        floors: 3,
+        heightSource: 'confirmed',
+        style: 'chuanxi',
+        roof: 'chuanxi-hip',
+      },
+      terrain,
+      ctx: wrappedCtx,
+      materials,
+      disposables,
+    })
+
+    expect(registered.length).toBeGreaterThan(0)
+    expect(disposedBeforeFinish.length).toBe(0)
+    expect(disposables.length).toBe(registered.length)
+
+    rawCtx.finish()
+    expect(disposedBeforeFinish.length).toBe(0)
+
+    spy.mockRestore()
+    for (const g of disposables) {
+      g.dispose()
+    }
   })
 })
 

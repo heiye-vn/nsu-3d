@@ -50,6 +50,7 @@ export function buildCampus(opts: {
 
   const materials = createBuildingMaterials(quality)
   const buildingCtx = createBuildContext({ name: 'buildings', collision })
+  const tempBuildingGeometries: THREE.BufferGeometry[] = []
   let estimatedCount = 0
 
   for (let i = 0; i < data.buildings.length; i++) {
@@ -62,10 +63,14 @@ export function buildCampus(opts: {
       terrain,
       ctx: buildingCtx,
       materials,
+      disposables: tempBuildingGeometries,
     })
   }
 
   const buildingsGroup = buildingCtx.finish()
+  for (let i = 0; i < tempBuildingGeometries.length; i++) {
+    tempBuildingGeometries[i].dispose()
+  }
   const estimatedWalls: EstimatedWallEntry[] = []
 
   for (const child of buildingsGroup.children) {

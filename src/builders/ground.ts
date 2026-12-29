@@ -398,29 +398,42 @@ export function buildGround(opts: {
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3,
   })
+  const infieldGreenMat = new THREE.MeshStandardMaterial({
+    color: 0x6f9663,
+    roughness: 0.94,
+    metalness: 0,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  })
   const roadMat = new THREE.MeshStandardMaterial({
     color: 0x6a6e73,
     roughness: 0.84,
     metalness: 0.04,
     polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -4,
+    polygonOffsetFactor: -5,
+    polygonOffsetUnits: -5,
   })
 
   const layerNames = new Map<THREE.Material, string>([
     [greenMat, 'ground-greens'],
     [waterMat, 'ground-waters'],
     [plazaMat, 'ground-plazas'],
+    [infieldGreenMat, 'ground-greens-infield'],
     [roadMat, 'ground-roads'],
   ])
 
+  const tempGeometries: THREE.BufferGeometry[] = []
+
   for (let i = 0; i < data.greens.length; i++) {
     const green = data.greens[i]
-    const yBias = isGreenInsidePlaza(green, data.plazas) ? INFIELD_GREEN_Y_BIAS : GREEN_Y_BIAS
+    const isInfield = isGreenInsidePlaza(green, data.plazas)
+    const yBias = isInfield ? INFIELD_GREEN_Y_BIAS : GREEN_Y_BIAS
+    const mat = isInfield ? infieldGreenMat : greenMat
     const geom = buildDrapedPolygonGeometry(green.ring, terrain, { ...polyCfg, yBias })
     if (geom) {
-      ctx.mesh(geom, greenMat)
-      geom.dispose()
+      ctx.mesh(geom, mat)
+      tempGeometries.push(geom)
     }
   }
 
@@ -429,7 +442,7 @@ export function buildGround(opts: {
     const geom = buildDrapedPolygonGeometry(plaza.ring, terrain, { ...polyCfg, yBias: PLAZA_Y_BIAS })
     if (geom) {
       ctx.mesh(geom, plazaMat)
-      geom.dispose()
+      tempGeometries.push(geom)
     }
   }
 
@@ -438,7 +451,7 @@ export function buildGround(opts: {
     const geom = buildDrapedPolygonGeometry(water.ring, terrain, { ...polyCfg, yBias: WATER_Y_BIAS })
     if (geom) {
       ctx.mesh(geom, waterMat)
-      geom.dispose()
+      tempGeometries.push(geom)
     }
 
     let minY = terrain.heightAt(water.center.x, water.center.z)
@@ -462,11 +475,14 @@ export function buildGround(opts: {
     const geom = buildDrapedRoadGeometry(data.roads[i], terrain, roadStep)
     if (geom) {
       ctx.mesh(geom, roadMat)
-      geom.dispose()
+      tempGeometries.push(geom)
     }
   }
 
   const group = ctx.finish()
+  for (let i = 0; i < tempGeometries.length; i++) {
+    tempGeometries[i].dispose()
+  }
   for (const child of group.children) {
     if (!(child instanceof THREE.Mesh)) continue
     const mat = child.material as THREE.Material

@@ -16,7 +16,7 @@ const DUPLICATE_EPS = 1e-6
 const PARAPET_HEIGHT = 0.75
 const PARAPET_THICKNESS = 0.35
 const FLAT_CAP_THICKNESS = 0.14
-const RECT_FILL_RATIO_THRESHOLD = 0.78
+const RECT_FILL_RATIO_THRESHOLD = 0.95
 
 interface StylePalette {
   wallHex: number
@@ -469,15 +469,42 @@ function addFlatRoof(
   }
 }
 
+function isConvexRing(ring: Point2D[]): boolean {
+  const n = ring.length
+  if (n < 3) return false
+  let sign = 0
+  for (let i = 0; i < n; i++) {
+    const a = ring[i]
+    const b = ring[(i + 1) % n]
+    const c = ring[(i + 2) % n]
+    const abx = b.x - a.x
+    const abz = b.z - a.z
+    const bcx = c.x - b.x
+    const bcz = c.z - b.z
+    const cross = abx * bcz - abz * bcx
+    const scale = Math.hypot(abx, abz) * Math.hypot(bcx, bcz)
+    const eps = Math.max(1e-9, scale * 1e-6)
+    if (Math.abs(cross) <= eps) continue
+    const currSign = cross > 0 ? 1 : -1
+    if (sign === 0) {
+      sign = currSign
+    } else if (sign !== currSign) {
+      return false
+    }
+  }
+  return sign !== 0
+}
+
 function addGableRoof(
   ctx: BuildContext,
   ccwRing: Point2D[],
   topY: number,
   roofMat: THREE.MeshStandardMaterial,
+  disposables?: THREE.BufferGeometry[],
 ): void {
   const frame = computeOrientedFrame(ccwRing)
-  if (!frame || frame.fillRatio < RECT_FILL_RATIO_THRESHOLD) {
-    // 凹多边形退化为沿轮廓挤出的坡檐顶盖，确保不封死中庭
+  if (!frame || !isConvexRing(ccwRing) || frame.fillRatio < RECT_FILL_RATIO_THRESHOLD) {
+    // 凹多边形或非矩形轮廓退化为沿轮廓挤出的坡檐顶盖，确保不封死中庭
     ctx.extrude({
       ring: ccwRing,
       baseY: topY,
@@ -494,7 +521,7 @@ function addGableRoof(
   const v0 = frame.minV - overhang
   const v1 = frame.maxV + overhang
   const vMid = (frame.minV + frame.maxV) * 0.5
-  const eaveY = topY + 0.08
+  const eaveY = topY
   const ridgeY = eaveY + clamp(spanV * 0.28, 1.4, 4.2)
 
   const p00 = toWorldPoint(frame, u0, eaveY, v0)
@@ -520,7 +547,7 @@ function addGableRoof(
   geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
   geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   ctx.mesh(geom, roofMat)
-  geom.dispose()
+  disposables?.push(geom)
 }
 
 function addChuanxiHipRoof(
@@ -528,10 +555,11 @@ function addChuanxiHipRoof(
   ccwRing: Point2D[],
   topY: number,
   roofMat: THREE.MeshStandardMaterial,
+  disposables?: THREE.BufferGeometry[],
 ): void {
   const frame = computeOrientedFrame(ccwRing)
-  if (!frame || frame.fillRatio < RECT_FILL_RATIO_THRESHOLD) {
-    // 凹多边形保持中庭完全镂空，沿轮廓生成双阶川西檐口占位
+  if (!frame || !isConvexRing(ccwRing) || frame.fillRatio < RECT_FILL_RATIO_THRESHOLD) {
+    // 凹多边形或非矩形轮廓保持中庭完全镂空，沿轮廓生成檐口占位
     ctx.extrude({
       ring: ccwRing,
       baseY: topY,
@@ -593,7 +621,7 @@ function addChuanxiHipRoof(
   geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
   geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   ctx.mesh(geom, roofMat)
-  geom.dispose()
+  disposables?.push(geom)
 
   // 正脊压条强化川西歇山轮廓
   const ridgeLen = ru1 - ru0
@@ -621,8 +649,9 @@ export function buildBuilding(opts: {
   terrain: TerrainSampler
   ctx: BuildContext
   materials: BuildingMaterialRegistry
+  disposables?: THREE.BufferGeometry[]
 }): void {
-  const { building, terrain, ctx, materials } = opts
+  const { building, terrain, ctx, materials, disposables } = opts
   const ccwRing = sanitizeRing(building.ring)
   if (ccwRing.length < 3) return
   if (signedAreaXZ(ccwRing) > 0) {
@@ -658,9 +687,9 @@ export function buildBuilding(opts: {
   if (building.roof === 'flat') {
     addFlatRoof(ctx, ccwRing, topY, roofMat)
   } else if (building.roof === 'gable') {
-    addGableRoof(ctx, ccwRing, topY, roofMat)
+    addGableRoof(ctx, ccwRing, topY, roofMat, disposables)
   } else {
-    addChuanxiHipRoof(ctx, ccwRing, topY, roofMat)
+    addChuanxiHipRoof(ctx, ccwRing, topY, roofMat, disposables)
   }
 
   ctx.addCollider({
