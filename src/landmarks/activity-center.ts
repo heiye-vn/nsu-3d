@@ -196,24 +196,24 @@ export const activityCenterLandmark: Landmark = {
       disposables,
     })
 
-    // 入口外挑遮阳雨棚（悬挑式避免阻挡台阶动线）
+    // 入口外挑遮阳雨棚（后缘嵌入 z = 31.0，可靠锚入柱廊圈梁 [30.725, 31.575] 与幕墙腰线 31.84）
     addEntranceCanopy(ctx, {
       x: 0,
-      z: 33.8,
+      z: 33.2,
       y: upperBaseY + 0.18,
       width: 18.8,
-      depth: 3.6,
+      depth: 4.4,
       thickness: 0.36,
       roofColor: AC_COLORS.canopyRoof,
       trimColor: AC_COLORS.timber,
       withColumns: false,
     })
 
-    // “学生活动中心”牌匾
+    // “学生活动中心”牌匾（外框底面严格紧坐雨棚顶面 upperBaseY + 0.36，居中落于前包边梁 z = 35.40）
     addSignBoard(ctx, {
       x: 0,
-      y: upperBaseY + 1.38,
-      z: 35.62,
+      y: upperBaseY + 1.19,
+      z: 35.4,
       width: 9.2,
       height: 1.48,
       depth: 0.24,

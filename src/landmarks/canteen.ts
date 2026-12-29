@@ -142,15 +142,15 @@ export const canteenLandmark: Landmark = {
       parapetHeight: 0,
     })
 
-    // 首层正门与两侧大窗内透暖色氛围灯带
+    // 首层两侧大窗内透暖色氛围灯带（置于玻璃表层 24.63 之外、竖梃外缘 24.78 以内，形成竖梃剪影透光效果）
     for (const sx of [-1, 1] as const) {
       addBoxBetween({
         lx: sx * 15.6,
-        lz: mainD * 0.5 + 0.04,
+        lz: mainD * 0.5 - 0.04,
         bottomY: plinthTopY + 0.85,
         topY: plinthTopY + 2.85,
         w: 10.6,
-        d: 0.14,
+        d: 0.06,
         material: CANTEEN_COLORS.warmGlow,
       })
     }
@@ -268,7 +268,7 @@ export const canteenLandmark: Landmark = {
       material: CANTEEN_COLORS.plinthStone,
     })
 
-    // 门厅玻璃双开门
+    // 门厅玻璃双开门（暖光门扇内收于门框 [24.74, 25.10] 以内）
     addBoxBetween({
       lx: 0,
       lz: 24.92,
@@ -280,11 +280,11 @@ export const canteenLandmark: Landmark = {
     })
     addBoxBetween({
       lx: 0,
-      lz: 25.04,
+      lz: 24.98,
       bottomY: plinthTopY + 0.1,
       topY: plinthTopY + 3.45,
       w: 10.2,
-      d: 0.2,
+      d: 0.14,
       material: CANTEEN_COLORS.warmGlow,
     })
 
@@ -303,11 +303,11 @@ export const canteenLandmark: Landmark = {
       columnHeight: 4.1,
     })
 
-    // “第一食堂”牌匾（置于雨棚上方前缘）
+    // “第一食堂”牌匾（外框底面严格紧坐雨棚顶面 plinthTopY + 4.51，居中落于前包边梁 z = 29.00）
     addSignBoard(ctx, {
       x: 0,
-      y: plinthTopY + 5.45,
-      z: 29.02,
+      y: plinthTopY + 5.32,
+      z: 29.0,
       width: 7.8,
       height: 1.44,
       depth: 0.26,

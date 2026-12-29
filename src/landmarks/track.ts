@@ -126,15 +126,17 @@ function emitGoal(opts: {
   const postT = 0.14
   const backX = gx + dirSign * goalD
 
-  // 左右门柱与横梁
+  // 左右门柱与横梁（后立柱与后横撑均与顶侧撑中心线 y = baseY + goalH - 0.08 严密相接，无垂直断口）
+  const topBarY = baseY + goalH - 0.08
+  const rearPostH = goalH - 0.03
   for (const sz of [-1, 1] as const) {
     const pz = sz * (goalW * 0.5)
     ctx.box({ x: gx, y: baseY + goalH * 0.5, z: pz, w: postT, h: goalH, d: postT, material: TRACK_COLORS.goalWhite })
     // 后立杆与顶/底侧撑
-    ctx.box({ x: backX, y: baseY + goalH * 0.45, z: pz, w: 0.1, h: goalH * 0.9, d: 0.1, material: TRACK_COLORS.netFrame })
+    ctx.box({ x: backX, y: baseY + rearPostH * 0.5, z: pz, w: 0.1, h: rearPostH, d: 0.1, material: TRACK_COLORS.netFrame })
     ctx.box({
       x: gx + dirSign * (goalD * 0.5),
-      y: baseY + goalH - 0.08,
+      y: topBarY,
       z: pz,
       w: goalD,
       h: 0.1,
@@ -160,13 +162,13 @@ function emitGoal(opts: {
     d: goalW + postT,
     material: TRACK_COLORS.goalWhite,
   })
-  // 后背横撑与中竖撑模拟球网框架
+  // 后背顶/底横撑与两侧顶撑及后立柱闭合连接，模拟球网框架
   ctx.box({
     x: backX,
-    y: baseY + goalH * 0.9,
+    y: topBarY,
     z: 0,
-    w: 0.09,
-    h: 0.09,
+    w: 0.1,
+    h: 0.1,
     d: goalW,
     material: TRACK_COLORS.netFrame,
   })

@@ -106,6 +106,51 @@ function buildOneLandmark(opts: {
   return { group, placement, collision, localBox, meshCount }
 }
 
+type CapturedBox = {
+  x: number
+  y: number
+  z: number
+  w: number
+  h: number
+  d: number
+  material: number | THREE.Material
+}
+
+function captureLandmarkBoxes(opts: {
+  lm: Landmark
+  data: CampusData
+  terrain: TerrainSampler
+}): { placement: LandmarkPlacement; boxes: CapturedBox[] } {
+  const { lm, data, terrain } = opts
+  const placement = computeLandmarkPlacement({ id: lm.id, data, terrain })
+  const rawCtx = createBuildContext({
+    name: `landmark-${lm.id}-audit`,
+    origin: { x: placement.center.x, y: 0, z: placement.center.z },
+    yaw: placement.yaw,
+  })
+  const boxes: CapturedBox[] = []
+  const spyCtx = {
+    ...rawCtx,
+    box: (boxOpts: Parameters<typeof rawCtx.box>[0]) => {
+      boxes.push({
+        x: boxOpts.x,
+        y: boxOpts.y,
+        z: boxOpts.z,
+        w: boxOpts.w,
+        h: boxOpts.h,
+        d: boxOpts.d,
+        material: boxOpts.material,
+      })
+      return rawCtx.box(boxOpts)
+    },
+  }
+  const disposables: THREE.BufferGeometry[] = []
+  lm.build({ ctx: spyCtx, placement, terrain, quality: 'high', disposables })
+  rawCtx.finish()
+  for (const g of disposables) g.dispose()
+  return { placement, boxes }
+}
+
 describe('campus landmarks (dorm, canteen, track, gym, activity-center) and ALL_LANDMARKS registry', () => {
   const newLandmarks: Landmark[] = [
     dormLandmark,
@@ -439,6 +484,121 @@ describe('campus landmarks (dorm, canteen, track, gym, activity-center) and ALL_
       }
     } finally {
       built.dispose()
+    }
+  })
+
+  it('keeps canopies, bike racks, fins, signboards, warmGlow bands, and goal rear frames flush without gaps or piercing', async () => {
+    const { data, terrain } = await loadRealCampus()
+
+    // 1. activity-center: 悬挑雨棚后缘嵌入柱廊圈梁与幕墙（<= 31.5），牌匾紧坐雨棚顶面
+    const ac = captureLandmarkBoxes({ lm: activityCenterLandmark, data, terrain })
+    const acUpperBaseY = ac.placement.baseY + 0.68 + 3.9
+    const acCanopySlab = ac.boxes.find(
+      (b) => Math.abs(b.w - 18.8) < 0.05 && Math.abs(b.d - 4.4) < 0.05 && Math.abs(b.y - (acUpperBaseY + 0.18)) < 0.05,
+    )
+    expect(acCanopySlab, 'expected activity-center canopy slab').toBeDefined()
+    expect(acCanopySlab!.z - acCanopySlab!.d * 0.5).toBeLessThanOrEqual(31.5)
+    const acCanopyTop = acUpperBaseY + 0.36
+    const acSignFrame = ac.boxes.find(
+      (b) => Math.abs(b.w - 9.38) < 0.05 && Math.abs(b.h - 1.66) < 0.05,
+    )
+    expect(acSignFrame, 'expected activity-center signboard frame').toBeDefined()
+    expect(Math.abs(acSignFrame!.y - acSignFrame!.h * 0.5 - acCanopyTop)).toBeLessThanOrEqual(0.01)
+    expect(Math.abs(acSignFrame!.z - (acCanopySlab!.z + acCanopySlab!.d * 0.5))).toBeLessThanOrEqual(0.05)
+
+    // 2. dorm: 9 根单车卡槽横杆每根两端均配落地钢支腿，牌匾背板贴合/嵌入主墙面（z <= 30.0）
+    const dorm = captureLandmarkBoxes({ lm: dormLandmark, data, terrain })
+    const shedPad = dorm.boxes.find((b) => Math.abs(b.x - -18.6) < 0.1 && Math.abs(b.z - 13.0) < 0.1 && b.d >= 15)
+    expect(shedPad).toBeDefined()
+    const shedPadTopY = shedPad!.y + shedPad!.h * 0.5
+    const rackRails = dorm.boxes.filter(
+      (b) => Math.abs(b.x - -18.6) < 0.05 && Math.abs(b.w - 2.2) < 0.05 && Math.abs(b.d - 0.08) < 0.02 && Math.abs(b.h - 0.08) < 0.02,
+    )
+    expect(rackRails).toHaveLength(9)
+    for (const rail of rackRails) {
+      for (const sx of [-1, 1] as const) {
+        const legX = rail.x + sx * 1.06
+        const leg = dorm.boxes.find(
+          (b) =>
+            Math.abs(b.x - legX) < 0.05 &&
+            Math.abs(b.z - rail.z) < 0.02 &&
+            Math.abs(b.w - 0.08) < 0.02 &&
+            Math.abs(b.d - 0.08) < 0.02 &&
+            b.h > 0.4,
+        )
+        expect(leg, `expected grounded bike rack leg at z=${rail.z.toFixed(1)}, sx=${sx}`).toBeDefined()
+        expect(Math.abs(leg!.y - leg!.h * 0.5 - shedPadTopY)).toBeLessThanOrEqual(0.01)
+        expect(leg!.y + leg!.h * 0.5).toBeGreaterThanOrEqual(rail.y - rail.h * 0.5)
+      }
+    }
+    const dormSignFrame = dorm.boxes.find(
+      (b) => Math.abs(b.w - 7.38) < 0.05 && Math.abs(b.h - 1.46) < 0.05,
+    )
+    expect(dormSignFrame, 'expected dorm signboard frame').toBeDefined()
+    expect(dormSignFrame!.z - dormSignFrame!.d * 0.5).toBeLessThanOrEqual(30.0)
+
+    // 3. gym: 正立面玻璃正门范围内无竖向百叶立柱劈穿，牌匾紧坐雨棚顶面
+    const gym = captureLandmarkBoxes({ lm: gymLandmark, data, terrain })
+    const gymPlinthTopY = gym.placement.baseY + 2.35
+    const piercingFins = gym.boxes.filter(
+      (b) =>
+        b.material === 0x8e9aa6 &&
+        Math.abs(b.w - 0.42) < 0.05 &&
+        Math.abs(b.d - 0.76) < 0.05 &&
+        b.z > 35.0 &&
+        Math.abs(b.x) <= 6.3 &&
+        b.y - b.h * 0.5 < gymPlinthTopY + 4.1,
+    )
+    expect(piercingFins).toHaveLength(0)
+    const gymCanopyTop = gymPlinthTopY + 4.44 + 0.18
+    const gymSignFrame = gym.boxes.find(
+      (b) => Math.abs(b.w - 6.98) < 0.05 && Math.abs(b.h - 1.56) < 0.05,
+    )
+    expect(gymSignFrame, 'expected gym signboard frame').toBeDefined()
+    expect(Math.abs(gymSignFrame!.y - gymSignFrame!.h * 0.5 - gymCanopyTop)).toBeLessThanOrEqual(0.01)
+
+    // 4. canteen: 牌匾紧坐雨棚顶面，首层暖光灯带不凸出幕墙竖梃外缘 24.78，门扇暖光不凸出门框 25.10
+    const canteen = captureLandmarkBoxes({ lm: canteenLandmark, data, terrain })
+    const canteenPlinthTopY = canteen.placement.baseY + 0.72
+    const canteenCanopyTop = canteenPlinthTopY + 4.34 + 0.17
+    const canteenSignFrame = canteen.boxes.find(
+      (b) => Math.abs(b.w - 7.98) < 0.05 && Math.abs(b.h - 1.62) < 0.05,
+    )
+    expect(canteenSignFrame, 'expected canteen signboard frame').toBeDefined()
+    expect(Math.abs(canteenSignFrame!.y - canteenSignFrame!.h * 0.5 - canteenCanopyTop)).toBeLessThanOrEqual(0.01)
+    const sideGlows = canteen.boxes.filter((b) => b.material === 0xd7a866 && Math.abs(b.w - 10.6) < 0.1)
+    expect(sideGlows).toHaveLength(2)
+    for (const glow of sideGlows) {
+      expect(glow.z + glow.d * 0.5).toBeLessThanOrEqual(24.78)
+      expect(glow.z - glow.d * 0.5).toBeGreaterThanOrEqual(24.63 - 1e-4)
+    }
+    const doorGlow = canteen.boxes.find((b) => b.material === 0xd7a866 && Math.abs(b.w - 10.2) < 0.1)
+    expect(doorGlow).toBeDefined()
+    expect(doorGlow!.z + doorGlow!.d * 0.5).toBeLessThanOrEqual(25.1)
+
+    // 5. track: 两座球门后立柱与后顶横撑均与顶侧撑严密相接（无断口）
+    const track = captureLandmarkBoxes({ lm: trackLandmark, data, terrain })
+    for (const backX of [-48, 48]) {
+      const rearPosts = track.boxes.filter(
+        (b) => Math.abs(b.x - backX) < 0.05 && Math.abs(b.w - 0.1) < 0.01 && Math.abs(b.d - 0.1) < 0.01 && b.h > 2.0,
+      )
+      expect(rearPosts).toHaveLength(2)
+      const topSideBars = track.boxes.filter(
+        (b) => Math.abs(b.d - 0.1) < 0.01 && Math.abs(b.w - 2.0) < 0.05 && Math.abs(b.x - (backX > 0 ? 47 : -47)) < 0.05,
+      )
+      expect(topSideBars).toHaveLength(2)
+      const rearTopBar = track.boxes.find(
+        (b) => Math.abs(b.x - backX) < 0.05 && Math.abs(b.d - 7.32) < 0.05 && b.y > track.placement.baseY + 2.0,
+      )
+      expect(rearTopBar, `expected track rear top crossbar at x=${backX}`).toBeDefined()
+      const sideBottom = topSideBars[0].y - topSideBars[0].h * 0.5
+      const sideTop = topSideBars[0].y + topSideBars[0].h * 0.5
+      for (const post of rearPosts) {
+        expect(post.y + post.h * 0.5).toBeGreaterThanOrEqual(sideBottom)
+        expect(post.y + post.h * 0.5).toBeLessThanOrEqual(sideTop + 0.01)
+      }
+      expect(Math.abs(rearTopBar!.y - topSideBars[0].y)).toBeLessThanOrEqual(0.005)
+      expect(Math.abs(rearTopBar!.h - topSideBars[0].h)).toBeLessThanOrEqual(0.005)
     }
   })
 })

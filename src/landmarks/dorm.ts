@@ -367,11 +367,11 @@ export const dormLandmark: Landmark = {
       columnHeight: 3.45,
     })
 
-    // “学生公寓”牌匾
+    // “学生公寓”牌匾（背板紧贴主墙面 z = 30.0，位于入口雨棚顶面之上）
     addSignBoard(ctx, {
       x: 0,
-      y: plinthTopY + 5.05,
-      z: 30.36,
+      y: plinthTopY + 4.92,
+      z: 30.11,
       width: 7.2,
       height: 1.28,
       depth: 0.24,
@@ -511,17 +511,29 @@ export const dormLandmark: Landmark = {
       d: BIKE_SHED_POS.d + 0.64,
       material: CHUANXI_COLORS.ridge,
     })
-    // 简易单车卡槽横杆
+    // 简易单车卡槽横杆与两端接地竖向钢支腿
     for (let z = -6.0; z <= 6.0; z += 1.5) {
+      const rackZ = BIKE_SHED_POS.lz + z
       addBoxBetween({
         lx: BIKE_SHED_POS.lx,
-        lz: BIKE_SHED_POS.lz + z,
+        lz: rackZ,
         bottomY: shedPadTopY + 0.48,
         topY: shedPadTopY + 0.56,
         w: 2.2,
         d: 0.08,
         material: DORM_COLORS.steel,
       })
+      for (const sx of [-1, 1] as const) {
+        addBoxBetween({
+          lx: BIKE_SHED_POS.lx + sx * 1.06,
+          lz: rackZ,
+          bottomY: shedPadTopY,
+          topY: shedPadTopY + 0.52,
+          w: 0.08,
+          d: 0.08,
+          material: DORM_COLORS.steel,
+        })
+      }
     }
   },
 

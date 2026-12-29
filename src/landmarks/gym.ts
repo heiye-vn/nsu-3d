@@ -199,7 +199,7 @@ export const gymLandmark: Landmark = {
       }
     }
 
-    // 竖向结构立柱百叶玻璃幕墙韵律
+    // 竖向结构立柱百叶玻璃幕墙韵律（正立面避开入口门厅区域，防止立柱劈穿玻璃正门）
     for (let lz = -30; lz <= 30; lz += 6) {
       for (const sx of [-1, 1] as const) {
         addBoxBetween({
@@ -215,6 +215,7 @@ export const gymLandmark: Landmark = {
     }
     for (let lx = -18; lx <= 18; lx += 6) {
       for (const sz of [-1, 1] as const) {
+        if (sz === 1 && Math.abs(lx) <= 6) continue
         addBoxBetween({
           lx,
           lz: sz * (mainD * 0.5 + 0.18),
@@ -316,11 +317,11 @@ export const gymLandmark: Landmark = {
       columnHeight: 4.2,
     })
 
-    // “体育馆”牌匾
+    // “体育馆”牌匾（外框底面严格紧坐雨棚顶面 plinthTopY + 4.62，居中落于前包边梁 z = 39.70）
     addSignBoard(ctx, {
       x: 0,
-      y: plinthTopY + 5.65,
-      z: 39.75,
+      y: plinthTopY + 5.4,
+      z: 39.7,
       width: 6.8,
       height: 1.38,
       depth: 0.24,
