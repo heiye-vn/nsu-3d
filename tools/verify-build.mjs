@@ -1,12 +1,13 @@
 // @ts-check
-import { readFile, stat } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const MAX_SINGLE_FILE_BYTES = 10 * 1024 * 1024
 const MAX_ONLINE_INITIAL_BYTES = 3 * 1024 * 1024
-const FORBIDDEN_SINGLE_FILE_PATTERN =
-  /<script[^>]*\ssrc=|<link[^>]*rel=["']stylesheet["']|refs\//i
+const EXTERNAL_SCRIPT_PATTERN = /<script[^>]*\ssrc=/i
+const EXTERNAL_STYLESHEET_PATTERN = /<link[^>]*rel=["']stylesheet["']/i
+const REFS_LEAK_PATTERN = /refs\//i
 const REQUIRED_SINGLE_FILE_MARKER = '个人作品 · 非官方'
 
 /**
@@ -82,8 +83,14 @@ export async function verifyBuildArtifacts({ distDir, singleFilePath }) {
   const singleFileBytes = singleBuffer.byteLength
   const singleHtml = singleBuffer.toString('utf8')
 
-  if (FORBIDDEN_SINGLE_FILE_PATTERN.test(singleHtml)) {
-    throw new Error('单文件产物包含禁止的外链 script/stylesheet 或 refs/ 路径泄漏')
+  if (EXTERNAL_SCRIPT_PATTERN.test(singleHtml)) {
+    throw new Error('单文件产物包含禁止的外链 script')
+  }
+  if (EXTERNAL_STYLESHEET_PATTERN.test(singleHtml)) {
+    throw new Error('单文件产物包含禁止的外链 stylesheet')
+  }
+  if (REFS_LEAK_PATTERN.test(singleHtml)) {
+    throw new Error('单文件产物包含禁止的 refs/ 路径泄漏')
   }
   if (singleFileBytes > MAX_SINGLE_FILE_BYTES) {
     throw new Error(
@@ -96,14 +103,22 @@ export async function verifyBuildArtifacts({ distDir, singleFilePath }) {
 
   const distRoot = path.resolve(distDir)
   const indexHtml = await readFile(path.join(distRoot, 'index.html'), 'utf8')
+  if (REFS_LEAK_PATTERN.test(indexHtml)) {
+    throw new Error('在线构建 index.html 包含禁止的 refs/ 路径泄漏')
+  }
   const assetRefs = collectInitialAssetRefs(indexHtml)
 
   let onlineInitialBytes = 0
+  const seenAssets = new Set()
   for (const ref of assetRefs) {
     const assetPath = resolveDistAssetPath(distRoot, ref)
-    if (!assetPath) continue
-    const info = await stat(assetPath)
-    onlineInitialBytes += info.size
+    if (!assetPath || seenAssets.has(assetPath)) continue
+    seenAssets.add(assetPath)
+    const assetBuffer = await readFile(assetPath)
+    if (REFS_LEAK_PATTERN.test(assetBuffer.toString('utf8'))) {
+      throw new Error(`在线构建资产包含禁止的 refs/ 路径泄漏: ${ref}`)
+    }
+    onlineInitialBytes += assetBuffer.byteLength
   }
 
   if (onlineInitialBytes > MAX_ONLINE_INITIAL_BYTES) {
