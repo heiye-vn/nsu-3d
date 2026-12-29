@@ -1,0 +1,8 @@
+node_modules/
+dist/
+release/
+refs/
+.superpowers/
+.worktrees/
+*.local
+.DS_Store
