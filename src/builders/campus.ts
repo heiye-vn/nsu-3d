@@ -1,8 +1,14 @@
 import * as THREE from 'three'
-import type { CampusData } from '../core/campus-schema.ts'
+import type { CampusData, LandmarkId } from '../core/campus-schema.ts'
 import { createBuildContext } from '../core/build-context.ts'
 import type { CollisionWorld } from '../core/collision.ts'
 import type { TerrainSampler } from '../core/terrain.ts'
+import {
+  computeLandmarkPlacement,
+  type Landmark,
+  type LandmarkPlacement,
+  type Viewpoint,
+} from '../landmarks/types.ts'
 import { buildBuilding, createBuildingMaterials } from './building.ts'
 import { buildGround } from './ground.ts'
 
@@ -10,9 +16,14 @@ export interface BuiltCampus {
   root: THREE.Group
   buildingsGroup: THREE.Group
   groundGroup: THREE.Group
+  landmarksGroup: THREE.Group
+  landmarkPlacements: Map<LandmarkId, LandmarkPlacement>
+  viewpointMap: Map<LandmarkId, Viewpoint[]>
   setAuditMode(enabled: boolean): void
+  dispose(): void
   stats: {
     buildingCount: number
+    landmarkCount: number
     drawCalls: number
     estimatedCount: number
   }
@@ -24,6 +35,17 @@ interface EstimatedWallEntry {
   auditMat: THREE.MeshStandardMaterial
 }
 
+const TEXTURE_KEYS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'emissiveMap',
+  'aoMap',
+  'alphaMap',
+  'bumpMap',
+] as const
+
 function countMeshes(root: THREE.Object3D): number {
   let count = 0
   root.traverse((obj) => {
@@ -32,16 +54,33 @@ function countMeshes(root: THREE.Object3D): number {
   return count
 }
 
+function collectMaterialTextures(mat: THREE.Material, out: Set<THREE.Texture>): void {
+  const rec = mat as unknown as Record<string, unknown>
+  for (let i = 0; i < TEXTURE_KEYS.length; i++) {
+    const candidate = rec[TEXTURE_KEYS[i]]
+    if (candidate instanceof THREE.Texture) {
+      out.add(candidate)
+    }
+  }
+}
+
 /**
- * 构建完整静态合批校园（贴地路网/水体/广场/绿地 + 参数化白模建筑与碰撞体）。
+ * 构建完整静态合批校园（贴地路网/水体/广场/绿地 + 参数化白模建筑 + 可选精建地标接管与碰撞体）。
  */
 export function buildCampus(opts: {
   data: CampusData
   terrain: TerrainSampler
   collision: CollisionWorld
   quality: 'high' | 'low'
+  landmarks?: readonly Landmark[]
 }): BuiltCampus {
   const { data, terrain, collision, quality } = opts
+  const landmarks = opts.landmarks ?? []
+  const handledLandmarks = new Set<LandmarkId>()
+  for (let i = 0; i < landmarks.length; i++) {
+    handledLandmarks.add(landmarks[i].id)
+  }
+
   const root = new THREE.Group()
   root.name = 'campus'
 
@@ -51,10 +90,15 @@ export function buildCampus(opts: {
   const materials = createBuildingMaterials(quality)
   const buildingCtx = createBuildContext({ name: 'buildings', collision })
   const tempBuildingGeometries: THREE.BufferGeometry[] = []
+  let buildingCount = 0
   let estimatedCount = 0
 
   for (let i = 0; i < data.buildings.length; i++) {
     const building = data.buildings[i]
+    if (building.landmark && handledLandmarks.has(building.landmark)) {
+      continue
+    }
+    buildingCount++
     if (building.heightSource === 'estimated') {
       estimatedCount++
     }
@@ -103,6 +147,41 @@ export function buildCampus(opts: {
 
   root.add(buildingsGroup)
 
+  const landmarksGroup = new THREE.Group()
+  landmarksGroup.name = 'landmarks'
+  const landmarkPlacements = new Map<LandmarkId, LandmarkPlacement>()
+  const viewpointMap = new Map<LandmarkId, Viewpoint[]>()
+
+  for (let i = 0; i < landmarks.length; i++) {
+    const lm = landmarks[i]
+    const placement = computeLandmarkPlacement({ id: lm.id, data, terrain })
+    const lmCtx = createBuildContext({
+      name: `landmark-${lm.id}`,
+      origin: { x: placement.center.x, y: 0, z: placement.center.z },
+      yaw: placement.yaw,
+    })
+
+    lm.build({ ctx: lmCtx, placement, terrain, quality })
+    const lmGroup = lmCtx.finish()
+    lmGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = quality === 'high'
+        obj.receiveShadow = true
+      }
+    })
+    landmarksGroup.add(lmGroup)
+
+    const colliders = lm.colliders(placement)
+    for (let c = 0; c < colliders.length; c++) {
+      collision.add(colliders[c])
+    }
+
+    landmarkPlacements.set(lm.id, placement)
+    viewpointMap.set(lm.id, lm.viewpoints(placement))
+  }
+
+  root.add(landmarksGroup)
+
   const setAuditMode = (enabled: boolean): void => {
     buildingsGroup.userData.auditMode = enabled
     for (let i = 0; i < estimatedWalls.length; i++) {
@@ -111,13 +190,51 @@ export function buildCampus(opts: {
     }
   }
 
+  let disposed = false
+  const dispose = (): void => {
+    if (disposed) return
+    disposed = true
+
+    const geometries = new Set<THREE.BufferGeometry>()
+    const mats = new Set<THREE.Material>()
+    const textures = new Set<THREE.Texture>()
+
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return
+      geometries.add(obj.geometry)
+      if (Array.isArray(obj.material)) {
+        for (let i = 0; i < obj.material.length; i++) {
+          mats.add(obj.material[i])
+        }
+      } else {
+        mats.add(obj.material)
+      }
+    })
+
+    for (const mat of materials.wallMaterials.values()) mats.add(mat)
+    for (const mat of materials.auditMaterials.values()) mats.add(mat)
+    for (const mat of materials.roofMaterials.values()) mats.add(mat)
+
+    for (const mat of mats) {
+      collectMaterialTextures(mat, textures)
+    }
+    for (const tex of textures) tex.dispose()
+    for (const mat of mats) mat.dispose()
+    for (const geom of geometries) geom.dispose()
+  }
+
   return {
     root,
     buildingsGroup,
     groundGroup,
+    landmarksGroup,
+    landmarkPlacements,
+    viewpointMap,
     setAuditMode,
+    dispose,
     stats: {
-      buildingCount: data.buildings.length,
+      buildingCount,
+      landmarkCount: landmarks.length,
       drawCalls: countMeshes(root),
       estimatedCount,
     },

@@ -8,6 +8,7 @@ import { createBuildContext } from '../src/core/build-context'
 import { parseCampusGeoJSON, type CampusData } from '../src/core/campus-schema'
 import { CollisionWorld, type Collider } from '../src/core/collision'
 import { createDevSatelliteOverlay } from '../src/core/dev-overlay'
+import type { Landmark } from '../src/landmarks/types'
 import {
   createTerrainSampler,
   decodeTerrainPng,
@@ -538,6 +539,112 @@ describe('buildCampus (synthetic scenarios)', () => {
     for (const g of disposables) {
       g.dispose()
     }
+  })
+})
+
+describe('buildCampus landmark takeover', () => {
+  it('skips white-box building for taken-over landmark, attaches custom mesh & colliders, and records metadata', async () => {
+    const { data, terrain } = await loadRealCampus()
+    const targetBuilding = data.buildings.find((b) => b.landmark === 'library')
+    expect(targetBuilding).toBeDefined()
+
+    const collision = new CollisionWorld(16)
+    const recorded: Collider[] = []
+    const addSpy = vi.spyOn(collision, 'add').mockImplementation((c) => {
+      recorded.push(c)
+      return CollisionWorld.prototype.add.call(collision, c)
+    })
+
+    const mockLandmark: Landmark = {
+      id: 'library',
+      card: {
+        title: '华天图书馆（精建测试）',
+        subtitle: '测试地标',
+        tier: 'hero',
+        intro: '测试用精建地标。',
+        highlights: ['自定义合批网格'],
+      },
+      build({ ctx, placement }) {
+        ctx.box({
+          x: 0,
+          y: placement.baseY + 12,
+          z: 0,
+          w: 20,
+          h: 24,
+          d: 14,
+          material: 0x336699,
+        })
+      },
+      colliders(placement) {
+        return [
+          {
+            kind: 'obb',
+            id: 'landmark-library-mock',
+            x: placement.center.x,
+            z: placement.center.z,
+            halfW: 10,
+            halfD: 7,
+            yaw: placement.yaw,
+            minY: placement.baseY - 1,
+            maxY: placement.baseY + 24,
+          },
+        ]
+      },
+      viewpoints(placement) {
+        return [
+          {
+            id: 'library-front',
+            label: '正门视角',
+            mode: 'aerial',
+            target: placement.center,
+            yaw: 0,
+            pitch: 0.3,
+            radius: 60,
+          },
+        ]
+      },
+    }
+
+    const built = buildCampus({
+      data,
+      terrain,
+      collision,
+      quality: 'high',
+      landmarks: [mockLandmark],
+    })
+
+    expect(built.stats.landmarkCount).toBe(1)
+    expect(built.stats.buildingCount).toBe(data.buildings.length - 1)
+    expect(built.stats.estimatedCount).toBe(
+      data.buildings.filter((b) => b.landmark !== 'library' && b.heightSource === 'estimated')
+        .length,
+    )
+
+    // 白模建筑碰撞体不应包含被接管的 b-library
+    const ids = new Set(recorded.map((c) => c.id))
+    expect(ids.has(targetBuilding!.id)).toBe(false)
+    expect(ids.has('landmark-library-mock')).toBe(true)
+
+    // 自定义精建网格挂载在 landmarksGroup
+    expect(built.landmarksGroup.children.length).toBe(1)
+    const lmGroup = built.landmarksGroup.children[0]
+    expect(lmGroup.name).toBe('landmark-library')
+    expect(built.landmarkPlacements.get('library')).toBeDefined()
+    expect(built.viewpointMap.get('library')?.[0].id).toBe('library-front')
+
+    // 碰撞体在图书馆中心生效
+    const placement = built.landmarkPlacements.get('library')!
+    expect(collision.isBlocked(placement.center.x, placement.center.z, 0.35, placement.baseY + 1)).toBe(true)
+
+    // drawCalls 包含 ground + buildings + landmarksGroup 里的实际 Mesh
+    const actualCounts = countTrianglesAndMeshes(built.root)
+    expect(built.stats.drawCalls).toBe(actualCounts.meshes)
+
+    // dispose 可幂等调用
+    expect(() => built.dispose()).not.toThrow()
+    expect(() => built.dispose()).not.toThrow()
+
+    addSpy.mockRestore()
   })
 })
 
