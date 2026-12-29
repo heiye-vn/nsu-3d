@@ -185,8 +185,39 @@ function dijkstraPath(graph: RoadGraph, startIdx: number, goalIdx: number): numb
   return path[0] === startIdx ? path : null
 }
 
+function assertGroundedPose(
+  terrain: TerrainSampler,
+  targetId: string,
+  label: string,
+  pose: { x: number; y: number; z: number },
+): number {
+  expect(
+    Number.isFinite(pose.x) && Number.isFinite(pose.y) && Number.isFinite(pose.z),
+    `[${targetId}] ${label}坐标出现非有限值: (${pose.x}, ${pose.y}, ${pose.z})`,
+  ).toBe(true)
+
+  expect(
+    terrain.inBounds(pose.x, pose.z),
+    `[${targetId}] ${label}越出地形边界: (${pose.x.toFixed(2)}, ${pose.z.toFixed(2)})`,
+  ).toBe(true)
+
+  const groundY = terrain.heightAt(pose.x, pose.z)
+  expect(
+    Number.isFinite(groundY),
+    `[${targetId}] ${label}地形高程返回非有限值: (${pose.x.toFixed(2)}, ${pose.z.toFixed(2)}) -> ${groundY}`,
+  ).toBe(true)
+
+  expect(
+    Math.abs(pose.y - (groundY + EYE_HEIGHT)),
+    `[${targetId}] ${label}相机高度与地形不符（可能触发 safeHeight 兜底）: pose.y=${pose.y.toFixed(5)}, groundY=${groundY.toFixed(5)}`,
+  ).toBeLessThan(1e-4)
+
+  return groundY
+}
+
 function simulateWalkRoute(
   nav: Navigator,
+  terrain: TerrainSampler,
   collision: CollisionWorld,
   startId: string,
   target: LandmarkAnchor,
@@ -196,6 +227,7 @@ function simulateWalkRoute(
   expect(started, `无法落地至起点地标 ${startId}`).toBe(true)
 
   let prevPose = nav.pose
+  assertGroundedPose(terrain, target.id, '起点落地', prevPose)
   let maxAbsDy = 0
   let distanceWalked = 0
   let wpIdx = 0
@@ -232,17 +264,14 @@ function simulateWalkRoute(
     distanceWalked += stepDist
     if (absDy > maxAbsDy) maxAbsDy = absDy
 
-    expect(
-      Number.isFinite(nextPose.x) && Number.isFinite(nextPose.y) && Number.isFinite(nextPose.z),
-      `[${target.id}] 第 ${frames} 帧坐标出现非有限值: (${nextPose.x}, ${nextPose.y}, ${nextPose.z})`,
-    ).toBe(true)
+    const groundY = assertGroundedPose(terrain, target.id, `第 ${frames} 帧`, nextPose)
 
     expect(
       collision.isBlocked(
         nextPose.x,
         nextPose.z,
         PLAYER_RADIUS - BLOCKED_CHECK_EPS,
-        nextPose.y - EYE_HEIGHT,
+        groundY,
       ),
       `[${target.id}] 第 ${frames} 帧穿入建筑或水体碰撞体: (${nextPose.x.toFixed(2)}, ${nextPose.z.toFixed(2)})`,
     ).toBe(false)
@@ -352,7 +381,7 @@ describe('M1 全校可达性回归测试', () => {
         ...nodePath.map((idx) => graph.nodes[idx]),
         target.landingPoint,
       ]
-      const stats = simulateWalkRoute(nav, collision, 'gate', target, waypoints)
+      const stats = simulateWalkRoute(nav, terrain, collision, 'gate', target, waypoints)
       statsList.push(stats)
     }
 
