@@ -161,8 +161,12 @@ export function buildCampus(opts: {
       yaw: placement.yaw,
     })
 
-    lm.build({ ctx: lmCtx, placement, terrain, quality })
+    const lmDisposables: THREE.BufferGeometry[] = []
+    lm.build({ ctx: lmCtx, placement, terrain, quality, disposables: lmDisposables })
     const lmGroup = lmCtx.finish()
+    for (let d = 0; d < lmDisposables.length; d++) {
+      lmDisposables[d].dispose()
+    }
     lmGroup.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.castShadow = quality === 'high'

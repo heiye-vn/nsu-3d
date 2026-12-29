@@ -151,6 +151,38 @@ function parseHexColor(css: string, fallback: number): number {
 }
 
 /**
+ * 按牌匾几何宽高比计算 Canvas 2D 像素尺寸（钳位在 128..1024），避免狭长或方形牌匾文字拉伸。
+ */
+export function computeSignTextureSize(
+  width: number,
+  height: number,
+): { width: number; height: number } {
+  const safeW = Math.max(0.1, Number.isFinite(width) ? width : 1)
+  const safeH = Math.max(0.1, Number.isFinite(height) ? height : 1)
+  const aspect = safeW / safeH
+  const MIN_DIM = 128
+  const MAX_DIM = 1024
+
+  if (aspect >= 1) {
+    let texW = aspect > 4 ? MAX_DIM : 512
+    let texH = Math.round(texW / aspect)
+    if (texH < MIN_DIM) {
+      texH = MIN_DIM
+      texW = Math.min(MAX_DIM, Math.round(MIN_DIM * aspect))
+    }
+    return { width: texW, height: texH }
+  }
+
+  let texH = 512
+  let texW = Math.round(texH * aspect)
+  if (texW < MIN_DIM) {
+    texW = MIN_DIM
+    texH = Math.min(MAX_DIM, Math.round(MIN_DIM / aspect))
+  }
+  return { width: texW, height: texH }
+}
+
+/**
  * 使用 Canvas 2D 生成中英文牌匾/标识贴图（不含校徽）；Node 无 DOM 环境安全返回 null。
  */
 export function createSignTexture(opts: SignTextureOptions): THREE.CanvasTexture | null {
@@ -223,12 +255,15 @@ export function addSignBoard(ctx: BuildContext, opts: SignBoardOptions): void {
   placeLocalBox(ctx, ox, oz, opts.y, yaw, 0, 0, 0, opts.width + 0.18, opts.height + 0.18, depth, frameColor)
   placeLocalBox(ctx, ox, oz, opts.y, yaw, 0, 0, 0, opts.width, opts.height, depth + 0.03, bgHex)
 
+  const texSize = computeSignTextureSize(opts.width, opts.height)
   const tex = createSignTexture({
     text: opts.text,
     subtext: opts.subtext,
     bgColor,
     fgColor,
     accentColor: opts.accentColor,
+    width: texSize.width,
+    height: texSize.height,
   })
   if (!tex) return
 

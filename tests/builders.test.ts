@@ -555,6 +555,7 @@ describe('buildCampus landmark takeover', () => {
       return CollisionWorld.prototype.add.call(collision, c)
     })
 
+    const lifecycleEvents: string[] = []
     const mockLandmark: Landmark = {
       id: 'library',
       card: {
@@ -564,16 +565,20 @@ describe('buildCampus landmark takeover', () => {
         intro: '测试用精建地标。',
         highlights: ['自定义合批网格'],
       },
-      build({ ctx, placement }) {
-        ctx.box({
-          x: 0,
-          y: placement.baseY + 12,
-          z: 0,
-          w: 20,
-          h: 24,
-          d: 14,
-          material: 0x336699,
-        })
+      build({ ctx, placement, disposables }) {
+        const tempGeom = new THREE.BoxGeometry(20, 24, 14)
+        const origClone = tempGeom.clone.bind(tempGeom)
+        tempGeom.clone = () => {
+          lifecycleEvents.push('clone')
+          return origClone()
+        }
+        const origDispose = tempGeom.dispose.bind(tempGeom)
+        tempGeom.dispose = () => {
+          lifecycleEvents.push('dispose')
+          return origDispose()
+        }
+        ctx.mesh(tempGeom, 0x336699, { x: 0, y: placement.baseY + 12, z: 0 })
+        disposables.push(tempGeom)
       },
       colliders(placement) {
         return [
@@ -614,6 +619,7 @@ describe('buildCampus landmark takeover', () => {
     })
 
     expect(built.stats.landmarkCount).toBe(1)
+    expect(lifecycleEvents).toEqual(['clone', 'dispose'])
     expect(built.stats.buildingCount).toBe(data.buildings.length - 1)
     expect(built.stats.estimatedCount).toBe(
       data.buildings.filter((b) => b.landmark !== 'library' && b.heightSource === 'estimated')

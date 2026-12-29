@@ -1,3 +1,4 @@
+import type * as THREE from 'three'
 import { getFloorHeight } from '../builders/building.ts'
 import type { BuildContext } from '../core/build-context.ts'
 import type {
@@ -54,10 +55,13 @@ export interface LandmarkPlacement {
 }
 
 export interface LandmarkBuildInput {
+  /** 局部构建上下文（原点在 placement.center，yaw 为 placement.yaw）；碰撞体请统一通过 colliders(placement) 返回，避免重复注册。 */
   ctx: BuildContext
   placement: LandmarkPlacement
   terrain: TerrainSampler
   quality: 'high' | 'low'
+  /** 收集传给 ctx.mesh() 的临时 BufferGeometry，由 buildCampus 在 ctx.finish() 之后统一 dispose()。 */
+  disposables: THREE.BufferGeometry[]
 }
 
 export interface Landmark {

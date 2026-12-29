@@ -8,6 +8,7 @@ import {
   addEntranceCanopy,
   addLampPost,
   addSignBoard,
+  computeSignTextureSize,
   createSignTexture,
 } from '../src/builders/architectural'
 import {
@@ -189,6 +190,56 @@ describe('chuanxi architectural builders', () => {
     expect(stats.box.max.z - stats.box.min.z).toBeGreaterThan(10)
   })
 
+  it('keeps flying-eave rafters flush against the upturned soffit curve at corners', () => {
+    const rawCtx = createBuildContext({ name: 'rafter-flush' })
+    const meshes: THREE.BufferGeometry[] = []
+    const wrappedCtx = {
+      ...rawCtx,
+      mesh: (...args: Parameters<typeof rawCtx.mesh>) => {
+        meshes.push(args[0])
+        return rawCtx.mesh(...args)
+      },
+    }
+
+    const width = 18
+    const depth = 8
+    const eave = 1.4
+    const upturn = 0.9
+    addChuanxiRoof(wrappedCtx, {
+      baseY: 0,
+      width,
+      depth,
+      eave,
+      upturn,
+    })
+
+    // addChuanxiRoof 注册顺序：tileGeom, soffitGeom, ridgeGeom
+    const soffitGeom = meshes[1]
+    expect(soffitGeom).toBeDefined()
+    const pos = soffitGeom.getAttribute('position')
+    const hL = width * 0.5 + eave
+    const hS = depth * 0.5 + eave
+    const rafterX = hL - 0.35
+    const expectedCornerY = upturn * Math.pow(rafterX / hL, 2.8)
+
+    // 检查最外角椽条外端（|x| 接近 hL - 0.35，z 接近 +hS - 0.04）的高度与封底木檐贴合
+    const tipYs: number[] = []
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i)
+      const vy = pos.getY(i)
+      const vz = pos.getZ(i)
+      if (Math.abs(vx - rafterX) <= 0.08 && Math.abs(vz - (hS - 0.04)) <= 0.08) {
+        tipYs.push(vy)
+      }
+    }
+    expect(tipYs.length).toBeGreaterThan(0)
+    const maxTipY = Math.max(...tipYs)
+    const minTipY = Math.min(...tipYs)
+    expect(Math.abs(maxTipY - (expectedCornerY + 0.01))).toBeLessThanOrEqual(0.03)
+    expect(expectedCornerY - minTipY).toBeLessThanOrEqual(0.15)
+    rawCtx.finish()
+  })
+
   it('builds addCorridorBay, addChuanxiPavilion (4 & 8 sides), and addStoneSteps cleanly', () => {
     const corridorCtx = createBuildContext({ name: 'test-corridor' })
     addCorridorBay(corridorCtx, {
@@ -277,6 +328,65 @@ describe('modern architectural builders', () => {
       accentColor: '#d4a652',
     })
     expect(tex).toBeNull()
+  })
+
+  it('scales sign texture pixel dimensions to match signboard aspect ratio', () => {
+    const cases = [
+      { w: 10, h: 1.5 },
+      { w: 2, h: 2 },
+      { w: 1.5, h: 6 },
+    ]
+    for (const c of cases) {
+      const size = computeSignTextureSize(c.w, c.h)
+      expect(size.width).toBeGreaterThanOrEqual(128)
+      expect(size.width).toBeLessThanOrEqual(1024)
+      expect(size.height).toBeGreaterThanOrEqual(128)
+      expect(size.height).toBeLessThanOrEqual(1024)
+      const expectedAspect = c.w / c.h
+      const actualAspect = size.width / size.height
+      expect(Math.abs(actualAspect - expectedAspect) / expectedAspect).toBeLessThan(0.02)
+    }
+
+    const createdSizes: { width: number; height: number }[] = []
+    const fakeCtx2d = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      textAlign: 'center',
+      textBaseline: 'middle',
+      font: '',
+      globalAlpha: 1,
+      fillRect: () => {},
+      strokeRect: () => {},
+      fillText: () => {},
+    }
+    vi.stubGlobal('document', {
+      createElement: () => {
+        const canvas = {
+          width: 0,
+          height: 0,
+          getContext: () => {
+            createdSizes.push({ width: canvas.width, height: canvas.height })
+            return fakeCtx2d
+          },
+        }
+        return canvas
+      },
+    })
+
+    try {
+      const ctx = createBuildContext({ name: 'test-sign-aspect' })
+      addSignBoard(ctx, { y: 4, width: 10, height: 1.5, text: '成都东软学院' })
+      addSignBoard(ctx, { y: 4, width: 2, height: 2, text: '校训' })
+      ctx.finish()
+
+      expect(createdSizes.length).toBe(2)
+      const wideRatio = createdSizes[0].width / createdSizes[0].height
+      expect(Math.abs(wideRatio - 10 / 1.5) / (10 / 1.5)).toBeLessThan(0.02)
+      expect(createdSizes[1].width).toBe(createdSizes[1].height)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('builds curtain wall, signboard, entrance canopy, lamp post, and bench into valid batched mesh', () => {

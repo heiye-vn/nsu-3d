@@ -232,6 +232,45 @@ function appendBoxToArrays(
   pushQuadOutward(positions, normals, uvs, p000, p100, p101, p001, [0, -1, 0])
 }
 
+/** 生成沿屋檐坡度贴合封底木檐的倾斜椽条棱柱（消除翘角处脱离悬空）。 */
+function appendSlopedRafter(
+  positions: number[],
+  normals: number[],
+  uvs: number[],
+  start: Vec3,
+  end: Vec3,
+  halfWidth: number,
+  thickness: number,
+): void {
+  const dx = end[0] - start[0]
+  const dz = end[2] - start[2]
+  const len = Math.hypot(dx, dz)
+  if (len < 0.05) return
+
+  const px = (-dz / len) * halfWidth
+  const pz = (dx / len) * halfWidth
+  // 顶面略嵌入封底木檐 0.01 m，底面向下延伸 thickness
+  const topLift = 0.01
+  const botDrop = thickness - topLift
+
+  const stl: Vec3 = [start[0] + px, start[1] + topLift, start[2] + pz]
+  const str: Vec3 = [start[0] - px, start[1] + topLift, start[2] - pz]
+  const sbl: Vec3 = [start[0] + px, start[1] - botDrop, start[2] + pz]
+  const sbr: Vec3 = [start[0] - px, start[1] - botDrop, start[2] - pz]
+
+  const etl: Vec3 = [end[0] + px, end[1] + topLift, end[2] + pz]
+  const etr: Vec3 = [end[0] - px, end[1] + topLift, end[2] - pz]
+  const ebl: Vec3 = [end[0] + px, end[1] - botDrop, end[2] + pz]
+  const ebr: Vec3 = [end[0] - px, end[1] - botDrop, end[2] - pz]
+
+  pushQuadOutward(positions, normals, uvs, stl, etl, etr, str, [0, 1, 0])
+  pushQuadOutward(positions, normals, uvs, sbl, sbr, ebr, ebl, [0, -1, 0])
+  pushQuadOutward(positions, normals, uvs, sbl, ebl, etl, stl, [px, 0, pz])
+  pushQuadOutward(positions, normals, uvs, ebr, sbr, str, etr, [-px, 0, -pz])
+  pushQuadOutward(positions, normals, uvs, sbr, sbl, stl, str, [-dx, 0, -dz])
+  pushQuadOutward(positions, normals, uvs, ebl, ebr, etr, etl, [dx, 0, dz])
+}
+
 /** 沿垂脊曲线生成带高度与宽度的脊条棱柱。 */
 function appendCurvedRidge(
   positions: number[],
@@ -427,25 +466,34 @@ function buildCurvedHipRoofTier(
     }
   }
 
-  // 挑檐椽条（木质椽尾整齐排布）
+  // 挑檐椽条（按屋檐曲线与翘角同步抬升贴合封底木檐，并在垂脊内侧收束避免穿出邻坡）
   const rafterSpacing = 0.9
   const rafterLen = Math.max(0.5, eave * 0.9)
+  const hipSpanU = Math.max(0.2, hL - ridgeHalf)
   const frontCount = Math.max(3, Math.floor((hL * 1.88) / rafterSpacing))
   for (const sz of [-1, 1] as const) {
     for (let i = 0; i <= frontCount; i++) {
       const frac = -1 + (2 * i) / frontCount
       const rx = frac * (hL - 0.35)
-      const lift = cornerLift(Math.abs(frac), 0) * 0.55
-      appendBoxToArrays(
+      const absRx = Math.abs(rx)
+      const tMax = (hL - absRx) / hipSpanU
+      const tInner = Math.min(0.9, Math.min(rafterLen / hS, tMax))
+      if (tInner < 0.01) continue
+
+      const sOuter = Math.min(1, absRx / hL)
+      const yOuter = yCurve(0) + cornerLift(sOuter, 0)
+      const uIn = uHip(tInner)
+      const sInner = Math.min(1, absRx / uIn)
+      const yInner = yCurve(tInner) + cornerLift(sInner, tInner)
+
+      appendSlopedRafter(
         soffitPos,
         soffitNorm,
         soffitUv,
-        rx,
-        lift - 0.07,
-        sz * (hS - rafterLen * 0.5),
-        0.1,
+        [rx, yInner, sz * vHip(tInner)],
+        [rx, yOuter, sz * (hS - 0.04)],
+        0.05,
         0.12,
-        rafterLen,
       )
     }
   }
@@ -454,17 +502,25 @@ function buildCurvedHipRoofTier(
     for (let i = 0; i <= sideCount; i++) {
       const frac = -1 + (2 * i) / sideCount
       const rz = frac * (hS - 0.35)
-      const lift = cornerLift(Math.abs(frac), 0) * 0.55
-      appendBoxToArrays(
+      const absRz = Math.abs(rz)
+      const tMax = (hS - absRz) / hS
+      const tInner = Math.min(0.9, Math.min(rafterLen / hipSpanU, tMax))
+      if (tInner < 0.01) continue
+
+      const sOuter = Math.min(1, absRz / hS)
+      const yOuter = yCurve(0) + cornerLift(sOuter, 0)
+      const vIn = Math.max(0.2, vHip(tInner))
+      const sInner = Math.min(1, absRz / vIn)
+      const yInner = yCurve(tInner) + cornerLift(sInner, tInner)
+
+      appendSlopedRafter(
         soffitPos,
         soffitNorm,
         soffitUv,
-        sx * (hL - rafterLen * 0.5),
-        lift - 0.07,
-        rz,
-        rafterLen,
+        [sx * uHip(tInner), yInner, rz],
+        [sx * (hL - 0.04), yOuter, rz],
+        0.05,
         0.12,
-        0.1,
       )
     }
   }
