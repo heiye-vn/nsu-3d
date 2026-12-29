@@ -538,12 +538,6 @@ export function createTerrainSampler(
     return top + (bot - top) * tz
   }
 
-  const compiledPads: CompiledPolygonFeature[] = []
-  for (let i = 0; i < buildingPads.length; i++) {
-    const pad = compilePolygon(`building-pad-${i}`, buildingPads[i], DEFAULT_PAD_BLEND_M, sampleBase)
-    if (pad) compiledPads.push(pad)
-  }
-
   const compiledEdits: CompiledEdit[] = []
   for (const edit of edits) {
     if (edit.kind === 'pad' || edit.kind === 'plaza') {
@@ -556,10 +550,40 @@ export function createTerrainSampler(
     }
   }
 
-  const padIndex = buildSpatialIndex(compiledPads)
   const editIndex = buildSpatialIndex(compiledEdits)
-  const candidatePadIds: number[] = []
   const candidateEditIds: number[] = []
+
+  const sampleEdited = (cx: number, cz: number): number => {
+    let h = sampleBase(cx, cz)
+    if (!editIndex) return h
+    editIndex.query(cx, cz, candidateEditIds)
+    // 保持编辑项按原始声明顺序叠加
+    if (candidateEditIds.length > 1) candidateEditIds.sort((a, b) => a - b)
+    for (let i = 0; i < candidateEditIds.length; i++) {
+      const edit = editIndex.items[candidateEditIds[i]]
+      const res =
+        edit.type === 'polygon'
+          ? evalPolygonInfluence(cx, cz, edit)
+          : evalLineInfluence(cx, cz, edit)
+      if (res.weight === 1) {
+        h = res.elevation
+      } else if (res.weight > 0) {
+        h = h + (res.elevation - h) * res.weight
+      }
+    }
+    return h
+  }
+
+  // 在 edits（广场与道路）修正后的地形上采样建筑基底质心高程，
+  // 既保证建筑位于广场内时自然继承平台标高，也避免与邻近编辑项过渡带交界出现垂直台阶。
+  const compiledPads: CompiledPolygonFeature[] = []
+  for (let i = 0; i < buildingPads.length; i++) {
+    const pad = compilePolygon(`building-pad-${i}`, buildingPads[i], DEFAULT_PAD_BLEND_M, sampleEdited)
+    if (pad) compiledPads.push(pad)
+  }
+
+  const padIndex = buildSpatialIndex(compiledPads)
+  const candidatePadIds: number[] = []
 
   const inBounds = (x: number, z: number): boolean =>
     Number.isFinite(x) && Number.isFinite(z) && x >= minX && x <= maxX && z >= minZ && z <= maxZ
@@ -577,57 +601,30 @@ export function createTerrainSampler(
   const heightAt = (x: number, z: number): number => {
     const cx = clampFinite(x, minX, maxX)
     const cz = clampFinite(z, minZ, maxZ)
-    const baseH = sampleBase(cx, cz)
-    if (!padIndex && !editIndex) return baseH
+    const editedH = sampleEdited(cx, cz)
+    if (!padIndex) return editedH
 
-    let h = baseH
+    padIndex.query(cx, cz, candidatePadIds)
+    let lockedElev = editedH
     let padLocked = false
-
-    if (padIndex) {
-      padIndex.query(cx, cz, candidatePadIds)
-      let lockedElev = baseH
-      let sumS = 0
-      let sumSH = 0
-      for (let i = 0; i < candidatePadIds.length; i++) {
-        const pad = padIndex.items[candidatePadIds[i]]
-        const res = evalPolygonInfluence(cx, cz, pad)
-        if (res.weight === 1) {
-          padLocked = true
-          lockedElev = res.elevation
-        } else if (res.weight > 0) {
-          // w/(1-w) 权重保证多平台过渡带重叠时各自边界依然连续无跳变
-          const s = res.weight / (1 - res.weight)
-          sumS += s
-          sumSH += s * res.elevation
-        }
-      }
-      if (padLocked) {
-        h = lockedElev
-      } else if (sumS > 0) {
-        h = (baseH + sumSH) / (1 + sumS)
+    let sumS = 0
+    let sumSH = 0
+    for (let i = 0; i < candidatePadIds.length; i++) {
+      const pad = padIndex.items[candidatePadIds[i]]
+      const res = evalPolygonInfluence(cx, cz, pad)
+      if (res.weight === 1) {
+        padLocked = true
+        lockedElev = res.elevation
+      } else if (res.weight > 0) {
+        // w/(1-w) 权重保证多平台过渡带重叠时各自边界依然连续无跳变
+        const s = res.weight / (1 - res.weight)
+        sumS += s
+        sumSH += s * res.elevation
       }
     }
-
-    if (editIndex) {
-      editIndex.query(cx, cz, candidateEditIds)
-      // 保持编辑项按原始声明顺序叠加
-      if (candidateEditIds.length > 1) candidateEditIds.sort((a, b) => a - b)
-      for (let i = 0; i < candidateEditIds.length; i++) {
-        const edit = editIndex.items[candidateEditIds[i]]
-        const res =
-          edit.type === 'polygon'
-            ? evalPolygonInfluence(cx, cz, edit)
-            : evalLineInfluence(cx, cz, edit)
-        if (res.weight === 1) {
-          h = res.elevation
-          padLocked = false
-        } else if (res.weight > 0 && !padLocked) {
-          h = h + (res.elevation - h) * res.weight
-        }
-      }
-    }
-
-    return h
+    if (padLocked) return lockedElev
+    if (sumS > 0) return (editedH + sumSH) / (1 + sumS)
+    return editedH
   }
 
   const slopeAt = (x: number, z: number): number => {

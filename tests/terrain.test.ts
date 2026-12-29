@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
+import { parseCampusGeoJSON } from '../src/core/campus-schema'
 import type { Point2D } from '../src/core/geo'
 import {
   buildTerrainGroup,
@@ -298,5 +299,126 @@ describe('terrain sampler', () => {
 
     // 远景青城山方向应显著高于校园中心
     expect(metaData.maxElev - metaData.campusOriginElev).toBeGreaterThan(50)
+  })
+
+  it('keeps building pad boundaries continuous when sharing an edge with a plaza or entering a road skirt', () => {
+    // 自然斜坡，同时在建筑南侧共边设置高差显著的广场，北侧设置过渡带侵入建筑基底的道路
+    const grid = makeSlopedGrid(meta.width, meta.height, meta, (x, z) => 720 + 0.1 * x + 0.15 * z)
+    const pad: Point2D[] = [
+      { x: -15, z: -10 },
+      { x: 15, z: -10 },
+      { x: 15, z: 0 },
+      { x: -15, z: 0 },
+    ]
+    const edits: TerrainEdit[] = [
+      {
+        kind: 'road-smooth',
+        id: 'adj-road',
+        line: [
+          { x: -40, z: -15 },
+          { x: 40, z: -15 },
+        ],
+        width: 6,
+        blendMeters: 8, // 过渡带覆盖到 z = -4，深入建筑基底内部
+      },
+      {
+        kind: 'plaza',
+        id: 'shared-edge-plaza',
+        polygon: [
+          { x: -20, z: 0 }, // 与建筑南边 z = 0 共边
+          { x: 20, z: 0 },
+          { x: 20, z: 25 },
+          { x: -20, z: 25 },
+        ],
+        elevation: 3.0, // 明显高于建筑质心自然高度
+        blendMeters: 6,
+      },
+    ]
+
+    const sampler = createTerrainSampler(grid, meta, edits, [pad])
+
+    // 建筑基底内部任意点必须严格平坦（不受道路过渡带或广场共边影响）
+    const padH = sampler.heightAt(0, -5)
+    expect(Math.abs(sampler.heightAt(-14.9, -9.9) - padH)).toBeLessThan(1e-4)
+    expect(Math.abs(sampler.heightAt(14.9, -0.1) - padH)).toBeLessThan(1e-4)
+    expect(Math.abs(sampler.heightAt(0, 0) - padH)).toBeLessThan(1e-4)
+
+    // 跨过南侧共边（z = 0）与北侧道路过渡带边（z = -10）1 cm 时必须连续无垂直台阶
+    expect(Math.abs(sampler.heightAt(0, 0.01) - padH)).toBeLessThan(0.01)
+    expect(Math.abs(sampler.heightAt(0, -10.01) - padH)).toBeLessThan(0.01)
+    expect(Math.abs(sampler.heightAt(15.01, -5) - padH)).toBeLessThan(0.01)
+    expect(Math.abs(sampler.heightAt(-15.01, -5) - padH)).toBeLessThan(0.01)
+
+    // 远离过渡带后广场仍保持目标标高 3.0
+    expect(Math.abs(sampler.heightAt(0, 15) - 3.0)).toBeLessThan(1e-4)
+  })
+
+  it('keeps real campus buildings (b-gate, b-lake-corridor) and plaza-central flat and boundary-continuous', async () => {
+    const root = process.cwd()
+    const [pngBuf, metaRaw, editsRaw, campusRaw] = await Promise.all([
+      readFile(path.join(root, 'data/terrain.png')),
+      readFile(path.join(root, 'data/terrain-meta.json'), 'utf8'),
+      readFile(path.join(root, 'data/terrain-edits.json'), 'utf8'),
+      readFile(path.join(root, 'data/campus.geojson'), 'utf8'),
+    ])
+    const metaData = JSON.parse(metaRaw) as TerrainMeta
+    const editsData = JSON.parse(editsRaw) as TerrainEdit[]
+    const campus = parseCampusGeoJSON(JSON.parse(campusRaw))
+    const arrayBuffer = pngBuf.buffer.slice(pngBuf.byteOffset, pngBuf.byteOffset + pngBuf.byteLength)
+    const heightGrid = await decodeTerrainPng(arrayBuffer)
+    const buildingPads = campus.buildings.map((b) => b.ring)
+    const sampler = createTerrainSampler(heightGrid, metaData, editsData, buildingPads)
+
+    // 1. plaza-central 内部（含原 road-gate-axis 横穿中心轴线）必须严格平坦，无斜坡沟槽
+    const plazaCentralH = sampler.heightAt(-74.09, -155.28)
+    const plazaSamples: Point2D[] = [
+      { x: -66.0, z: -150.0 },
+      { x: -78.0, z: -140.0 },
+      { x: -58.0, z: -180.0 },
+      { x: -85.0, z: -125.0 },
+      { x: -70.0, z: -175.0 },
+    ]
+    for (const pt of plazaSamples) {
+      expect(Math.abs(sampler.heightAt(pt.x, pt.z) - plazaCentralH)).toBeLessThan(1e-4)
+    }
+
+    // 2. plaza-gate-apron 内部未与建筑重叠区域也应严格平坦
+    const gateApronH = sampler.heightAt(-54.06, -268.51)
+    for (const pt of [
+      { x: -62.0, z: -265.0 },
+      { x: -45.0, z: -268.0 },
+      { x: -55.0, z: -274.0 },
+    ]) {
+      expect(Math.abs(sampler.heightAt(pt.x, pt.z) - gateApronH)).toBeLessThan(1e-4)
+    }
+
+    // 3. b-gate 内部平坦且跨越四条边（含与 plaza-gate-apron 交界、邻近 osm-road-495968319）无台阶跳变
+    const bGate = campus.buildings.find((b) => b.id === 'b-gate')
+    expect(bGate).toBeDefined()
+    const gateH = sampler.heightAt(bGate!.center.x, bGate!.center.z)
+    const gateRing = bGate!.ring
+    for (let i = 0; i < gateRing.length; i++) {
+      const a = gateRing[i]
+      const b = gateRing[(i + 1) % gateRing.length]
+      const mx = (a.x + b.x) * 0.5
+      const mz = (a.z + b.z) * 0.5
+      const dx = b.x - a.x
+      const dz = b.z - a.z
+      const len = Math.hypot(dx, dz)
+      const nx = -dz / len
+      const nz = dx / len
+      // 边中点向内外各探测 1 cm，检查高差连续无垂直台阶
+      const hIn = sampler.heightAt(mx - nx * 0.01, mz - nz * 0.01)
+      const hOut = sampler.heightAt(mx + nx * 0.01, mz + nz * 0.01)
+      expect(Math.abs(sampler.heightAt(mx, mz) - gateH)).toBeLessThan(1e-4)
+      expect(Math.abs(hOut - hIn)).toBeLessThan(0.01)
+    }
+
+    // 4. b-lake-corridor 位于 plaza-lake-promenade 内，应自然继承广场标高并无缝衔接
+    const bLake = campus.buildings.find((b) => b.id === 'b-lake-corridor')
+    expect(bLake).toBeDefined()
+    const lakeCorridorH = sampler.heightAt(bLake!.center.x, bLake!.center.z)
+    const promenadeOutsideH = sampler.heightAt(-110, 18)
+    expect(Math.abs(lakeCorridorH - promenadeOutsideH)).toBeLessThan(1e-4)
   })
 })
