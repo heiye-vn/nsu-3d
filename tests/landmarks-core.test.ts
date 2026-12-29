@@ -284,6 +284,95 @@ describe('core landmarks contract (gate, library, teaching)', () => {
     expect(spanZ).toBeLessThanOrEqual(placement.depth + 14)
   })
 
+  it('seats teachingLandmark canopy columns solidly on the entrance platform with seamless steps and clear wave spacing', async () => {
+    const { data, terrain } = await loadRealCampus()
+    const placement = computeLandmarkPlacement({ id: 'teaching', data, terrain })
+    const rawCtx = createBuildContext({
+      name: 'landmark-teaching-audit',
+      origin: { x: placement.center.x, y: 0, z: placement.center.z },
+      yaw: placement.yaw,
+    })
+
+    const boxes: Array<{ x: number; y: number; z: number; w: number; h: number; d: number; material: number | THREE.Material }> = []
+    const meshes: Array<{ geom: THREE.BufferGeometry; y: number; z: number; material: number | THREE.Material }> = []
+    const spyCtx = {
+      ...rawCtx,
+      box: (opts: Parameters<typeof rawCtx.box>[0]) => {
+        boxes.push(opts)
+        return rawCtx.box(opts)
+      },
+      mesh: (
+        geom: THREE.BufferGeometry,
+        material: number | THREE.Material,
+        pose?: { x?: number; y?: number; z?: number; yaw?: number },
+      ) => {
+        meshes.push({ geom, y: pose?.y ?? 0, z: pose?.z ?? 0, material })
+        return rawCtx.mesh(geom, material, pose)
+      },
+    }
+
+    const disposables: THREE.BufferGeometry[] = []
+    teachingLandmark.build({ ctx: spyCtx, placement, terrain, quality: 'high', disposables })
+    rawCtx.finish()
+
+    const plinthTopY = placement.baseY + 0.9
+    // 入口平台（顶标高 = plinthTopY，宽度 16.4 m，位于 z > 19）
+    const platform = boxes.find(
+      (b) =>
+        Math.abs(b.w - 16.4) < 0.05 &&
+        Math.abs(b.y + b.h * 0.5 - plinthTopY) < 0.02 &&
+        b.z > 19,
+    )
+    expect(platform, 'expected solid entrance platform box').toBeDefined()
+    const platMinX = platform!.x - platform!.w * 0.5
+    const platMaxX = platform!.x + platform!.w * 0.5
+    const platMinZ = platform!.z - platform!.d * 0.5
+    const platMaxZ = platform!.z + platform!.d * 0.5
+    const platTopY = platform!.y + platform!.h * 0.5
+
+    // 雨棚两根支撑柱底座（0.46 x 0.46 x 0.24，位于 z > 21）
+    const columnPads = boxes.filter(
+      (b) =>
+        Math.abs(b.w - 0.46) < 0.02 &&
+        Math.abs(b.d - 0.46) < 0.02 &&
+        Math.abs(b.h - 0.24) < 0.02 &&
+        b.z > 21,
+    )
+    expect(columnPads).toHaveLength(2)
+    for (const pad of columnPads) {
+      expect(pad.x - pad.w * 0.5).toBeGreaterThanOrEqual(platMinX)
+      expect(pad.x + pad.w * 0.5).toBeLessThanOrEqual(platMaxX)
+      expect(pad.z - pad.d * 0.5).toBeGreaterThanOrEqual(platMinZ)
+      expect(pad.z + pad.d * 0.5).toBeLessThanOrEqual(platMaxZ)
+      expect(Math.abs(pad.y - pad.h * 0.5 - platTopY)).toBeLessThanOrEqual(0.02)
+    }
+
+    // 迎宾大台阶顶阶与平台前缘无缝衔接
+    const topStep = boxes.find(
+      (b) =>
+        Math.abs(b.w - 14.4) < 0.05 &&
+        Math.abs(b.y + b.h * 0.5 - plinthTopY) < 0.02,
+    )
+    expect(topStep, 'expected top stair tread at platform elevation').toBeDefined()
+    const topStepBackZ = topStep!.z - topStep!.d * 0.5
+    expect(Math.abs(topStepBackZ - platMaxZ)).toBeLessThanOrEqual(0.05)
+
+    // 波纹腰线波谷严格高于雨棚顶面，波峰低于 “IT” 底边
+    const canopySlab = boxes.find((b) => Math.abs(b.w - 13.8) < 0.05 && b.z > 20)
+    expect(canopySlab, 'expected entrance canopy slab').toBeDefined()
+    const canopyTopY = canopySlab!.y + canopySlab!.h * 0.5 + 0.08 // 计入略高的雨棚包边
+    const waveMeshes = meshes.filter((m) => m.material === 0x155d94 || m.material === 0x3498c4)
+    expect(waveMeshes).toHaveLength(2)
+    for (const w of waveMeshes) {
+      w.geom.computeBoundingBox()
+      const bb = w.geom.boundingBox!
+      expect(w.y + bb.min.y).toBeGreaterThan(canopyTopY)
+      expect(w.y + bb.max.y).toBeLessThan(plinthTopY + 5.65)
+    }
+
+    for (const g of disposables) g.dispose()
+  })
+
   it('integrates all 3 core landmarks cleanly into buildCampus without blocking landings or exceeding draw-call budget', async () => {
     const { data, terrain } = await loadRealCampus()
     const collision = new CollisionWorld()

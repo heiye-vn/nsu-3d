@@ -34,6 +34,16 @@ const LIBRARY_COLORS = {
   hedgeLight: 0x4f7b4c,
 } as const
 
+interface BoxBetweenOptions {
+  lx: number
+  lz: number
+  bottomY: number
+  topY: number
+  w: number
+  d: number
+  material: number
+}
+
 export const libraryLandmark: Landmark = {
   id: 'library',
   card: {
@@ -59,22 +69,22 @@ export const libraryLandmark: Landmark = {
     const mainH = 17.6
     const roofY = plinthTopY + mainH
 
-    const addBoxBetween = (
-      lx: number,
-      lz: number,
-      bottomY: number,
-      topY: number,
-      w: number,
-      d: number,
-      material: number,
-    ): void => {
-      const h = Math.max(0.05, topY - bottomY)
-      ctx.box({ x: lx, y: bottomY + h * 0.5, z: lz, w, h, d, material })
+    const addBoxBetween = (boxOpts: BoxBetweenOptions): void => {
+      const h = Math.max(0.05, boxOpts.topY - boxOpts.bottomY)
+      ctx.box({
+        x: boxOpts.lx,
+        y: boxOpts.bottomY + h * 0.5,
+        z: boxOpts.lz,
+        w: boxOpts.w,
+        h,
+        d: boxOpts.d,
+        material: boxOpts.material,
+      })
     }
 
     // 阶梯式石材基座（深探 foundationY，消除坡地悬空）
-    addBoxBetween(0, mainZ, foundationY, baseY + 0.36, 61.2, 54.4, LIBRARY_COLORS.plinthDark)
-    addBoxBetween(0, mainZ, baseY + 0.36, plinthTopY, 60.6, 53.6, LIBRARY_COLORS.plinthStone)
+    addBoxBetween({ lx: 0, lz: mainZ, bottomY: foundationY, topY: baseY + 0.36, w: 61.2, d: 54.4, material: LIBRARY_COLORS.plinthDark })
+    addBoxBetween({ lx: 0, lz: mainZ, bottomY: baseY + 0.36, topY: plinthTopY, w: 60.6, d: 53.6, material: LIBRARY_COLORS.plinthStone })
 
     // 主楼 5 层通透蓝灰玻璃幕墙体块
     addCurtainWallBlock(ctx, {
@@ -95,60 +105,60 @@ export const libraryLandmark: Landmark = {
     // 东西两侧实墙阅览翼（石材立面框 + 竖向窄窗槽）
     for (const sx of [-1, 1] as const) {
       const wx = sx * 25.4
-      addBoxBetween(wx, mainZ, plinthTopY, roofY + 0.65, 7.6, 49.4, LIBRARY_COLORS.wingStone)
+      addBoxBetween({ lx: wx, lz: mainZ, bottomY: plinthTopY, topY: roofY + 0.65, w: 7.6, d: 49.4, material: LIBRARY_COLORS.wingStone })
       for (const lz of [-18, -9, 0, 9, 18]) {
-        addBoxBetween(
-          wx + sx * 3.84,
-          mainZ + lz,
-          plinthTopY + 1.8,
-          roofY - 1.2,
-          0.18,
-          1.8,
-          LIBRARY_COLORS.glassDeep,
-        )
+        addBoxBetween({
+          lx: wx + sx * 3.84,
+          lz: mainZ + lz,
+          bottomY: plinthTopY + 1.8,
+          topY: roofY - 1.2,
+          w: 0.18,
+          d: 1.8,
+          material: LIBRARY_COLORS.glassDeep,
+        })
       }
       for (const sz of [-1, 1] as const) {
-        addBoxBetween(
-          wx,
-          mainZ + sz * 24.74,
-          plinthTopY + 1.8,
-          roofY - 1.2,
-          2.2,
-          0.18,
-          LIBRARY_COLORS.glassDeep,
-        )
+        addBoxBetween({
+          lx: wx,
+          lz: mainZ + sz * 24.74,
+          bottomY: plinthTopY + 1.8,
+          topY: roofY - 1.2,
+          w: 2.2,
+          d: 0.18,
+          material: LIBRARY_COLORS.glassDeep,
+        })
       }
-      addBoxBetween(wx, mainZ, roofY + 0.55, roofY + 1.05, 8.2, 50.2, LIBRARY_COLORS.trimDark)
+      addBoxBetween({ lx: wx, lz: mainZ, bottomY: roofY + 0.55, topY: roofY + 1.05, w: 8.2, d: 50.2, material: LIBRARY_COLORS.trimDark })
     }
 
     // 南北立面浅灰白石材竖向肋柱（避开南面正中入口柱廊）
     for (let lx = -20; lx <= 20; lx += 4) {
-      addBoxBetween(lx, mainZ - mainD * 0.5 - 0.36, plinthTopY, roofY + 0.1, 0.56, 1.05, LIBRARY_COLORS.wallStone)
+      addBoxBetween({ lx, lz: mainZ - mainD * 0.5 - 0.36, bottomY: plinthTopY, topY: roofY + 0.1, w: 0.56, d: 1.05, material: LIBRARY_COLORS.wallStone })
       if (Math.abs(lx) >= 12) {
-        addBoxBetween(lx, mainZ + mainD * 0.5 + 0.36, plinthTopY, roofY + 0.1, 0.56, 1.05, LIBRARY_COLORS.wallStone)
+        addBoxBetween({ lx, lz: mainZ + mainD * 0.5 + 0.36, bottomY: plinthTopY, topY: roofY + 0.1, w: 0.56, d: 1.05, material: LIBRARY_COLORS.wallStone })
       }
     }
 
     // 主屋顶水平挑檐与女儿墙深色压顶
-    addBoxBetween(0, mainZ, roofY - 0.08, roofY + 0.52, 60.2, 52.0, LIBRARY_COLORS.wallStone)
-    addBoxBetween(0, mainZ, roofY + 0.52, roofY + 0.92, 60.6, 52.4, LIBRARY_COLORS.trimDark)
+    addBoxBetween({ lx: 0, lz: mainZ, bottomY: roofY - 0.08, topY: roofY + 0.52, w: 60.2, d: 52.0, material: LIBRARY_COLORS.wallStone })
+    addBoxBetween({ lx: 0, lz: mainZ, bottomY: roofY + 0.52, topY: roofY + 0.92, w: 60.6, d: 52.4, material: LIBRARY_COLORS.trimDark })
 
     // 南侧双层柱廊门厅（内凹玻璃大门 + 暖色大厅透光背景）
     const frontWallZ = mainZ + mainD * 0.5
-    addBoxBetween(0, frontWallZ + 0.08, plinthTopY, plinthTopY + 7.8, 18.6, 0.48, LIBRARY_COLORS.trimDark)
-    addBoxBetween(0, frontWallZ + 0.24, plinthTopY + 0.1, plinthTopY + 7.2, 17.2, 0.22, LIBRARY_COLORS.glassDeep)
-    addBoxBetween(0, frontWallZ + 0.38, plinthTopY + 0.45, plinthTopY + 3.2, 13.8, 0.12, LIBRARY_COLORS.lobbyGlow)
+    addBoxBetween({ lx: 0, lz: frontWallZ + 0.08, bottomY: plinthTopY, topY: plinthTopY + 7.8, w: 18.6, d: 0.48, material: LIBRARY_COLORS.trimDark })
+    addBoxBetween({ lx: 0, lz: frontWallZ + 0.24, bottomY: plinthTopY + 0.1, topY: plinthTopY + 7.2, w: 17.2, d: 0.22, material: LIBRARY_COLORS.glassDeep })
+    addBoxBetween({ lx: 0, lz: frontWallZ + 0.38, bottomY: plinthTopY + 0.45, topY: plinthTopY + 3.2, w: 13.8, d: 0.12, material: LIBRARY_COLORS.lobbyGlow })
     // 门厅竖梃
     for (const mx of [-6.4, -3.2, 0, 3.2, 6.4]) {
-      addBoxBetween(mx, frontWallZ + 0.46, plinthTopY, plinthTopY + 7.5, 0.24, 0.22, LIBRARY_COLORS.trimDark)
+      addBoxBetween({ lx: mx, lz: frontWallZ + 0.46, bottomY: plinthTopY, topY: plinthTopY + 7.5, w: 0.24, d: 0.22, material: LIBRARY_COLORS.trimDark })
     }
 
     // 柱廊平台与 6 根双层通高方柱
-    addBoxBetween(0, frontWallZ + 1.65, foundationY, plinthTopY, 23.6, 3.5, LIBRARY_COLORS.plinthStone)
+    addBoxBetween({ lx: 0, lz: frontWallZ + 1.65, bottomY: foundationY, topY: plinthTopY, w: 23.6, d: 3.5, material: LIBRARY_COLORS.plinthStone })
     const colZ = frontWallZ + 2.75
     for (const cx of [-9.8, -5.9, -2.0, 2.0, 5.9, 9.8]) {
-      addBoxBetween(cx, colZ, plinthTopY, plinthTopY + 0.45, 1.06, 1.06, LIBRARY_COLORS.plinthDark)
-      addBoxBetween(cx, colZ, plinthTopY + 0.45, plinthTopY + 8.55, 0.82, 0.82, LIBRARY_COLORS.wallStone)
+      addBoxBetween({ lx: cx, lz: colZ, bottomY: plinthTopY, topY: plinthTopY + 0.45, w: 1.06, d: 1.06, material: LIBRARY_COLORS.plinthDark })
+      addBoxBetween({ lx: cx, lz: colZ, bottomY: plinthTopY + 0.45, topY: plinthTopY + 8.55, w: 0.82, d: 0.82, material: LIBRARY_COLORS.wallStone })
     }
 
     // 双层入口大挑檐雨棚与木色吊顶
@@ -163,7 +173,7 @@ export const libraryLandmark: Landmark = {
       trimColor: LIBRARY_COLORS.trimDark,
       withColumns: false,
     })
-    addBoxBetween(0, frontWallZ + 2.55, plinthTopY + 8.46, plinthTopY + 8.62, 22.8, 5.1, LIBRARY_COLORS.soffitWood)
+    addBoxBetween({ lx: 0, lz: frontWallZ + 2.55, bottomY: plinthTopY + 8.46, topY: plinthTopY + 8.62, w: 22.8, d: 5.1, material: LIBRARY_COLORS.soffitWood })
 
     // “华天图书馆”牌匾（无校徽，置于雨棚顶面之上并略微出挑，避免被挑檐包边遮挡）
     addSignBoard(ctx, {
@@ -202,21 +212,21 @@ export const libraryLandmark: Landmark = {
 
     // 屋顶中央玻璃采光中庭天窗
     const skyBaseY = roofY + 0.52
-    addBoxBetween(0, mainZ, skyBaseY, skyBaseY + 0.85, 24.4, 16.4, LIBRARY_COLORS.wallStone)
-    addBoxBetween(0, mainZ, skyBaseY + 0.85, skyBaseY + 2.85, 23.4, 15.4, LIBRARY_COLORS.skylightGlass)
+    addBoxBetween({ lx: 0, lz: mainZ, bottomY: skyBaseY, topY: skyBaseY + 0.85, w: 24.4, d: 16.4, material: LIBRARY_COLORS.wallStone })
+    addBoxBetween({ lx: 0, lz: mainZ, bottomY: skyBaseY + 0.85, topY: skyBaseY + 2.85, w: 23.4, d: 15.4, material: LIBRARY_COLORS.skylightGlass })
     for (let sx = -10; sx <= 10; sx += 4) {
-      addBoxBetween(sx, mainZ, skyBaseY + 0.85, skyBaseY + 2.95, 0.28, 15.7, LIBRARY_COLORS.trimDark)
+      addBoxBetween({ lx: sx, lz: mainZ, bottomY: skyBaseY + 0.85, topY: skyBaseY + 2.95, w: 0.28, d: 15.7, material: LIBRARY_COLORS.trimDark })
     }
     for (let sz = -6; sz <= 6; sz += 4) {
-      addBoxBetween(0, mainZ + sz, skyBaseY + 0.85, skyBaseY + 2.95, 23.7, 0.28, LIBRARY_COLORS.trimDark)
+      addBoxBetween({ lx: 0, lz: mainZ + sz, bottomY: skyBaseY + 0.85, topY: skyBaseY + 2.95, w: 23.7, d: 0.28, material: LIBRARY_COLORS.trimDark })
     }
-    addBoxBetween(0, mainZ, skyBaseY + 2.85, skyBaseY + 3.22, 25.4, 17.4, LIBRARY_COLORS.trimDark)
-    addBoxBetween(0, mainZ, skyBaseY + 3.22, skyBaseY + 3.72, 20.6, 12.2, LIBRARY_COLORS.skylightTop)
+    addBoxBetween({ lx: 0, lz: mainZ, bottomY: skyBaseY + 2.85, topY: skyBaseY + 3.22, w: 25.4, d: 17.4, material: LIBRARY_COLORS.trimDark })
+    addBoxBetween({ lx: 0, lz: mainZ, bottomY: skyBaseY + 3.22, topY: skyBaseY + 3.72, w: 20.6, d: 12.2, material: LIBRARY_COLORS.skylightTop })
 
     // 屋顶后侧低矮设备隔屏
     for (const sx of [-1, 1] as const) {
-      addBoxBetween(sx * 14.5, mainZ - 16.5, skyBaseY, skyBaseY + 1.85, 8.6, 4.6, LIBRARY_COLORS.wingStone)
-      addBoxBetween(sx * 14.5, mainZ - 16.5, skyBaseY + 1.85, skyBaseY + 2.08, 8.9, 4.9, LIBRARY_COLORS.trimDark)
+      addBoxBetween({ lx: sx * 14.5, lz: mainZ - 16.5, bottomY: skyBaseY, topY: skyBaseY + 1.85, w: 8.6, d: 4.6, material: LIBRARY_COLORS.wingStone })
+      addBoxBetween({ lx: sx * 14.5, lz: mainZ - 16.5, bottomY: skyBaseY + 1.85, topY: skyBaseY + 2.08, w: 8.9, d: 4.9, material: LIBRARY_COLORS.trimDark })
     }
 
     // 入口两侧花坛、长椅与庭院灯
@@ -225,10 +235,10 @@ export const libraryLandmark: Landmark = {
       const pz = frontWallZ + 4.9
       const pw = localToWorldXZ(placement, px, pz)
       const pGround = Math.min(baseY, terrain.heightAt(pw.x, pw.z))
-      addBoxBetween(px, pz, Math.min(foundationY, pGround - 1.2), pGround + 0.56, 6.8, 2.5, LIBRARY_COLORS.plinthStone)
-      addBoxBetween(px, pz, pGround + 0.44, pGround + 0.6, 6.3, 2.0, LIBRARY_COLORS.soil)
-      addBoxBetween(px, pz, pGround + 0.6, pGround + 1.02, 6.0, 1.75, LIBRARY_COLORS.hedgeDark)
-      addBoxBetween(px, pz, pGround + 1.02, pGround + 1.24, 4.8, 1.15, LIBRARY_COLORS.hedgeLight)
+      addBoxBetween({ lx: px, lz: pz, bottomY: Math.min(foundationY, pGround - 1.2), topY: pGround + 0.56, w: 6.8, d: 2.5, material: LIBRARY_COLORS.plinthStone })
+      addBoxBetween({ lx: px, lz: pz, bottomY: pGround + 0.44, topY: pGround + 0.6, w: 6.3, d: 2.0, material: LIBRARY_COLORS.soil })
+      addBoxBetween({ lx: px, lz: pz, bottomY: pGround + 0.6, topY: pGround + 1.02, w: 6.0, d: 1.75, material: LIBRARY_COLORS.hedgeDark })
+      addBoxBetween({ lx: px, lz: pz, bottomY: pGround + 1.02, topY: pGround + 1.24, w: 4.8, d: 1.15, material: LIBRARY_COLORS.hedgeLight })
 
       addBench(ctx, { x: sx * 13.4, z: frontWallZ + 1.65, baseY: plinthTopY, length: 2.6 })
 

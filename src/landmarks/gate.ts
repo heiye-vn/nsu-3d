@@ -29,74 +29,159 @@ const GUARD_WIDTH = 2.6
 const GUARD_DEPTH = 3.6
 const WING_LENGTH = 3.4
 
-function buildGateSide(
-  ctx: Parameters<Landmark['build']>[0]['ctx'],
-  terrain: Parameters<Landmark['build']>[0]['terrain'],
-  placement: LandmarkPlacement,
-  disposables: Parameters<Landmark['build']>[0]['disposables'],
-  side: -1 | 1,
-): void {
+interface GroundedBoxOptions {
+  lx: number
+  lz: number
+  bottomY: number
+  topY: number
+  w: number
+  d: number
+  material: number
+}
+
+interface GateSideOptions {
+  ctx: Parameters<Landmark['build']>[0]['ctx']
+  terrain: Parameters<Landmark['build']>[0]['terrain']
+  placement: LandmarkPlacement
+  disposables: Parameters<Landmark['build']>[0]['disposables']
+  side: -1 | 1
+}
+
+function buildGateSide(opts: GateSideOptions): void {
+  const { ctx, terrain, placement, disposables, side } = opts
   const baseY = placement.baseY
   const foundationY = placement.minGroundY - 1.5
 
-  const addGroundedBox = (
-    lx: number,
-    lz: number,
-    bottomY: number,
-    topY: number,
-    w: number,
-    d: number,
-    material: number,
-  ): void => {
-    const h = Math.max(0.05, topY - bottomY)
-    ctx.box({ x: lx, y: bottomY + h * 0.5, z: lz, w, h, d, material })
+  const addGroundedBox = (boxOpts: GroundedBoxOptions): void => {
+    const h = Math.max(0.05, boxOpts.topY - boxOpts.bottomY)
+    ctx.box({
+      x: boxOpts.lx,
+      y: boxOpts.bottomY + h * 0.5,
+      z: boxOpts.lz,
+      w: boxOpts.w,
+      h,
+      d: boxOpts.d,
+      material: boxOpts.material,
+    })
   }
 
   // 主门柱（深灰石材基座、竖槽柱身与压顶石）
   const pierX = side * (PASSAGE_HALF_WIDTH + PIER_WIDTH * 0.5)
-  addGroundedBox(pierX, 0, foundationY, baseY + 0.85, PIER_WIDTH + 0.42, PIER_DEPTH + 0.42, GATE_COLORS.pierDark)
-  addGroundedBox(pierX, 0, baseY + 0.85, baseY + 6.25, PIER_WIDTH, PIER_DEPTH, GATE_COLORS.pierStone)
+  addGroundedBox({
+    lx: pierX,
+    lz: 0,
+    bottomY: foundationY,
+    topY: baseY + 0.85,
+    w: PIER_WIDTH + 0.42,
+    d: PIER_DEPTH + 0.42,
+    material: GATE_COLORS.pierDark,
+  })
+  addGroundedBox({
+    lx: pierX,
+    lz: 0,
+    bottomY: baseY + 0.85,
+    topY: baseY + 6.25,
+    w: PIER_WIDTH,
+    d: PIER_DEPTH,
+    material: GATE_COLORS.pierStone,
+  })
   // 柱身铜色竖线装饰与石质柱帽
   for (const sz of [-1, 1] as const) {
-    addGroundedBox(
-      pierX,
-      sz * (PIER_DEPTH * 0.5 + 0.04),
-      baseY + 1.15,
-      baseY + 5.95,
-      0.16,
-      0.12,
-      CHUANXI_COLORS.bronze,
-    )
-    addGroundedBox(
-      pierX - side * 0.48,
-      sz * (PIER_DEPTH * 0.5 + 0.03),
-      baseY + 1.15,
-      baseY + 5.95,
-      0.12,
-      0.1,
-      GATE_COLORS.pierCap,
-    )
-    addGroundedBox(
-      pierX + side * 0.48,
-      sz * (PIER_DEPTH * 0.5 + 0.03),
-      baseY + 1.15,
-      baseY + 5.95,
-      0.12,
-      0.1,
-      GATE_COLORS.pierCap,
-    )
+    addGroundedBox({
+      lx: pierX,
+      lz: sz * (PIER_DEPTH * 0.5 + 0.04),
+      bottomY: baseY + 1.15,
+      topY: baseY + 5.95,
+      w: 0.16,
+      d: 0.12,
+      material: CHUANXI_COLORS.bronze,
+    })
+    addGroundedBox({
+      lx: pierX - side * 0.48,
+      lz: sz * (PIER_DEPTH * 0.5 + 0.03),
+      bottomY: baseY + 1.15,
+      topY: baseY + 5.95,
+      w: 0.12,
+      d: 0.1,
+      material: GATE_COLORS.pierCap,
+    })
+    addGroundedBox({
+      lx: pierX + side * 0.48,
+      lz: sz * (PIER_DEPTH * 0.5 + 0.03),
+      bottomY: baseY + 1.15,
+      topY: baseY + 5.95,
+      w: 0.12,
+      d: 0.1,
+      material: GATE_COLORS.pierCap,
+    })
   }
-  addGroundedBox(pierX, 0, baseY + 6.25, baseY + 6.52, PIER_WIDTH + 0.5, PIER_DEPTH + 0.5, GATE_COLORS.pierCap)
+  addGroundedBox({
+    lx: pierX,
+    lz: 0,
+    bottomY: baseY + 6.25,
+    topY: baseY + 6.52,
+    w: PIER_WIDTH + 0.5,
+    d: PIER_DEPTH + 0.5,
+    material: GATE_COLORS.pierCap,
+  })
 
   // 门卫岗亭（浅米白墙体、环带观察窗与川西青瓦小顶）
   const guardX = side * (PASSAGE_HALF_WIDTH + PIER_WIDTH + GUARD_WIDTH * 0.5)
-  addGroundedBox(guardX, 0, foundationY, baseY + 0.52, GUARD_WIDTH + 0.28, GUARD_DEPTH + 0.28, GATE_COLORS.pierDark)
-  addGroundedBox(guardX, 0, baseY + 0.52, baseY + 1.4, GUARD_WIDTH, GUARD_DEPTH, GATE_COLORS.pierStone)
-  addGroundedBox(guardX, 0, baseY + 1.4, baseY + 3.4, GUARD_WIDTH - 0.08, GUARD_DEPTH - 0.08, GATE_COLORS.wallPlaster)
+  addGroundedBox({
+    lx: guardX,
+    lz: 0,
+    bottomY: foundationY,
+    topY: baseY + 0.52,
+    w: GUARD_WIDTH + 0.28,
+    d: GUARD_DEPTH + 0.28,
+    material: GATE_COLORS.pierDark,
+  })
+  addGroundedBox({
+    lx: guardX,
+    lz: 0,
+    bottomY: baseY + 0.52,
+    topY: baseY + 1.4,
+    w: GUARD_WIDTH,
+    d: GUARD_DEPTH,
+    material: GATE_COLORS.pierStone,
+  })
+  addGroundedBox({
+    lx: guardX,
+    lz: 0,
+    bottomY: baseY + 1.4,
+    topY: baseY + 3.4,
+    w: GUARD_WIDTH - 0.08,
+    d: GUARD_DEPTH - 0.08,
+    material: GATE_COLORS.wallPlaster,
+  })
   // 观察窗环带与木色窗梃
-  addGroundedBox(guardX, 0, baseY + 1.65, baseY + 2.85, GUARD_WIDTH + 0.04, GUARD_DEPTH - 0.55, GATE_COLORS.windowGlass)
-  addGroundedBox(guardX, 0, baseY + 1.65, baseY + 2.85, GUARD_WIDTH - 0.55, GUARD_DEPTH + 0.04, GATE_COLORS.windowGlass)
-  addGroundedBox(guardX, 0, baseY + 3.22, baseY + 3.48, GUARD_WIDTH + 0.24, GUARD_DEPTH + 0.24, CHUANXI_COLORS.timber)
+  addGroundedBox({
+    lx: guardX,
+    lz: 0,
+    bottomY: baseY + 1.65,
+    topY: baseY + 2.85,
+    w: GUARD_WIDTH + 0.04,
+    d: GUARD_DEPTH - 0.55,
+    material: GATE_COLORS.windowGlass,
+  })
+  addGroundedBox({
+    lx: guardX,
+    lz: 0,
+    bottomY: baseY + 1.65,
+    topY: baseY + 2.85,
+    w: GUARD_WIDTH - 0.55,
+    d: GUARD_DEPTH + 0.04,
+    material: GATE_COLORS.windowGlass,
+  })
+  addGroundedBox({
+    lx: guardX,
+    lz: 0,
+    bottomY: baseY + 3.22,
+    topY: baseY + 3.48,
+    w: GUARD_WIDTH + 0.24,
+    d: GUARD_DEPTH + 0.24,
+    material: CHUANXI_COLORS.timber,
+  })
   addChuanxiRoof(ctx, {
     x: guardX,
     z: 0,
@@ -112,13 +197,53 @@ function buildGateSide(
   // 外侧低翼墙（压顶青瓦条石 + 镂空竖格）
   const wingStart = PASSAGE_HALF_WIDTH + PIER_WIDTH + GUARD_WIDTH
   const wingCenterX = side * (wingStart + WING_LENGTH * 0.5)
-  addGroundedBox(wingCenterX, 0, foundationY, baseY + 0.65, WING_LENGTH, 0.86, GATE_COLORS.pierDark)
-  addGroundedBox(wingCenterX, 0, baseY + 0.65, baseY + 1.88, WING_LENGTH, 0.64, GATE_COLORS.pierStone)
-  addGroundedBox(wingCenterX, 0, baseY + 1.88, baseY + 2.1, WING_LENGTH + 0.32, 0.96, CHUANXI_COLORS.tile)
+  addGroundedBox({
+    lx: wingCenterX,
+    lz: 0,
+    bottomY: foundationY,
+    topY: baseY + 0.65,
+    w: WING_LENGTH,
+    d: 0.86,
+    material: GATE_COLORS.pierDark,
+  })
+  addGroundedBox({
+    lx: wingCenterX,
+    lz: 0,
+    bottomY: baseY + 0.65,
+    topY: baseY + 1.88,
+    w: WING_LENGTH,
+    d: 0.64,
+    material: GATE_COLORS.pierStone,
+  })
+  addGroundedBox({
+    lx: wingCenterX,
+    lz: 0,
+    bottomY: baseY + 1.88,
+    topY: baseY + 2.1,
+    w: WING_LENGTH + 0.32,
+    d: 0.96,
+    material: CHUANXI_COLORS.tile,
+  })
   // 翼墙端柱
   const endPierX = side * (wingStart + WING_LENGTH)
-  addGroundedBox(endPierX, 0, foundationY, baseY + 2.38, 0.88, 0.96, GATE_COLORS.pierStone)
-  addGroundedBox(endPierX, 0, baseY + 2.38, baseY + 2.58, 1.08, 1.16, GATE_COLORS.pierCap)
+  addGroundedBox({
+    lx: endPierX,
+    lz: 0,
+    bottomY: foundationY,
+    topY: baseY + 2.38,
+    w: 0.88,
+    d: 0.96,
+    material: GATE_COLORS.pierStone,
+  })
+  addGroundedBox({
+    lx: endPierX,
+    lz: 0,
+    bottomY: baseY + 2.38,
+    topY: baseY + 2.58,
+    w: 1.08,
+    d: 1.16,
+    material: GATE_COLORS.pierCap,
+  })
 
   // 翼墙前后迎宾花坛（绿篱与深灰石边框，按地形实测下探基础）
   for (const sz of [-1, 1] as const) {
@@ -127,10 +252,42 @@ function buildGateSide(
     const pw = localToWorldXZ(placement, planterX, planterZ)
     const py = Math.min(baseY, terrain.heightAt(pw.x, pw.z))
     const pBottom = Math.min(foundationY, py - 1.5)
-    addGroundedBox(planterX, planterZ, pBottom, py + 0.48, WING_LENGTH + 0.3, 1.55, GATE_COLORS.pierCap)
-    addGroundedBox(planterX, planterZ, py + 0.38, py + 0.52, WING_LENGTH - 0.1, 1.15, GATE_COLORS.soil)
-    addGroundedBox(planterX, planterZ, py + 0.52, py + 0.92, WING_LENGTH - 0.25, 0.98, GATE_COLORS.hedgeDark)
-    addGroundedBox(planterX, planterZ, py + 0.92, py + 1.12, WING_LENGTH - 0.9, 0.62, GATE_COLORS.hedgeLight)
+    addGroundedBox({
+      lx: planterX,
+      lz: planterZ,
+      bottomY: pBottom,
+      topY: py + 0.48,
+      w: WING_LENGTH + 0.3,
+      d: 1.55,
+      material: GATE_COLORS.pierCap,
+    })
+    addGroundedBox({
+      lx: planterX,
+      lz: planterZ,
+      bottomY: py + 0.38,
+      topY: py + 0.52,
+      w: WING_LENGTH - 0.1,
+      d: 1.15,
+      material: GATE_COLORS.soil,
+    })
+    addGroundedBox({
+      lx: planterX,
+      lz: planterZ,
+      bottomY: py + 0.52,
+      topY: py + 0.92,
+      w: WING_LENGTH - 0.25,
+      d: 0.98,
+      material: GATE_COLORS.hedgeDark,
+    })
+    addGroundedBox({
+      lx: planterX,
+      lz: planterZ,
+      bottomY: py + 0.92,
+      topY: py + 1.12,
+      w: WING_LENGTH - 0.9,
+      d: 0.62,
+      material: GATE_COLORS.hedgeLight,
+    })
   }
 
   // 侧翼人行石墩（严格位于通道外侧 ±5.4 m 以外，不侵入中央车行道）
@@ -140,8 +297,24 @@ function buildGateSide(
       const lz = sz * 2.85
       const bw = localToWorldXZ(placement, lx, lz)
       const gy = terrain.heightAt(bw.x, bw.z)
-      addGroundedBox(lx, lz, gy - 0.4, gy + 0.72, 0.38, 0.38, GATE_COLORS.bollardStone)
-      addGroundedBox(lx, lz, gy + 0.72, gy + 0.84, 0.44, 0.44, GATE_COLORS.pierDark)
+      addGroundedBox({
+        lx,
+        lz,
+        bottomY: gy - 0.4,
+        topY: gy + 0.72,
+        w: 0.38,
+        d: 0.38,
+        material: GATE_COLORS.bollardStone,
+      })
+      addGroundedBox({
+        lx,
+        lz,
+        bottomY: gy + 0.72,
+        topY: gy + 0.84,
+        w: 0.44,
+        d: 0.44,
+        material: GATE_COLORS.pierDark,
+      })
     }
 
     // 主门柱旁川西宫灯
@@ -177,8 +350,8 @@ export const gateLandmark: Landmark = {
   build({ ctx, placement, terrain, disposables }) {
     const baseY = placement.baseY
 
-    buildGateSide(ctx, terrain, placement, disposables, -1)
-    buildGateSide(ctx, terrain, placement, disposables, 1)
+    buildGateSide({ ctx, terrain, placement, disposables, side: -1 })
+    buildGateSide({ ctx, terrain, placement, disposables, side: 1 })
 
     // 门楼横梁额枋（底标高 baseY + 5.15 m，净空充裕）
     const lintelW = (PASSAGE_HALF_WIDTH + PIER_WIDTH + 0.25) * 2

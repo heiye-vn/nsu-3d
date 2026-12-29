@@ -35,14 +35,49 @@ const TEACHING_COLORS = {
   brass: 0xa28146,
 } as const
 
-function createWaveRibbonGeometry(
-  width: number,
-  height: number,
-  depth: number,
-  amplitude: number,
-  cycles: number,
-  phase: number,
-): THREE.BufferGeometry {
+interface BoxBetweenOptions {
+  lx: number
+  lz: number
+  bottomY: number
+  topY: number
+  w: number
+  d: number
+  material: number
+}
+
+interface WaveRibbonOptions {
+  width: number
+  height: number
+  depth: number
+  amplitude: number
+  cycles: number
+  phase: number
+}
+
+interface HorizontalLouversOptions {
+  ctx: Parameters<Landmark['build']>[0]['ctx']
+  cx: number
+  cz: number
+  baseY: number
+  width: number
+  depth: number
+  floorHeight: number
+  floors: number
+  faces: readonly ('front' | 'back' | 'left' | 'right')[]
+}
+
+interface ClockFaceOptions {
+  ctx: Parameters<Landmark['build']>[0]['ctx']
+  cx: number
+  cy: number
+  cz: number
+  radius: number
+  yaw: number
+  disposables: THREE.BufferGeometry[]
+}
+
+function createWaveRibbonGeometry(opts: WaveRibbonOptions): THREE.BufferGeometry {
+  const { width, height, depth, amplitude, cycles, phase } = opts
   const segs = 36
   const hw = width * 0.5
   const shape = new THREE.Shape()
@@ -71,17 +106,8 @@ function createWaveRibbonGeometry(
   return geom
 }
 
-function addHorizontalLouvers(
-  ctx: Parameters<Landmark['build']>[0]['ctx'],
-  cx: number,
-  cz: number,
-  baseY: number,
-  width: number,
-  depth: number,
-  floorHeight: number,
-  floors: number,
-  faces: readonly ('front' | 'back' | 'left' | 'right')[],
-): void {
+function addHorizontalLouvers(opts: HorizontalLouversOptions): void {
+  const { ctx, cx, cz, baseY, width, depth, floorHeight, floors, faces } = opts
   const bladeH = 0.16
   const bladeOut = 0.58
   for (let f = 1; f <= floors; f++) {
@@ -100,33 +126,26 @@ function addHorizontalLouvers(
   }
 }
 
-function addClockFace(
-  ctx: Parameters<Landmark['build']>[0]['ctx'],
-  cx: number,
-  cy: number,
-  cz: number,
-  radius: number,
-  yaw: number,
-  disposables: THREE.BufferGeometry[],
-): void {
+function addClockFace(opts: ClockFaceOptions): void {
+  const { ctx, cx, cy, cz, radius, yaw, disposables } = opts
   const cosY = Math.cos(yaw)
   const sinY = Math.sin(yaw)
-  const place = (lx: number, ly: number, lz: number) => ({
-    x: cx + lx * cosY + lz * sinY,
-    y: cy + ly,
-    z: cz - lx * sinY + lz * cosY,
+  const place = (local: { lx: number; ly: number; lz: number }) => ({
+    x: cx + local.lx * cosY + local.lz * sinY,
+    y: cy + local.ly,
+    z: cz - local.lx * sinY + local.lz * cosY,
   })
 
   // 外圈青铜/深灰表圈与米白表盘
   const bezelGeom = new THREE.CylinderGeometry(radius + 0.24, radius + 0.24, 0.22, 24)
   bezelGeom.rotateX(Math.PI * 0.5)
-  const bezelPos = place(0, 0, 0.08)
+  const bezelPos = place({ lx: 0, ly: 0, lz: 0.08 })
   ctx.mesh(bezelGeom, TEACHING_COLORS.slate, { ...bezelPos, yaw })
   disposables.push(bezelGeom)
 
   const dialGeom = new THREE.CylinderGeometry(radius, radius, 0.2, 24)
   dialGeom.rotateX(Math.PI * 0.5)
-  const dialPos = place(0, 0, 0.14)
+  const dialPos = place({ lx: 0, ly: 0, lz: 0.14 })
   ctx.mesh(dialGeom, TEACHING_COLORS.clockFace, { ...dialPos, yaw })
   disposables.push(dialGeom)
 
@@ -141,14 +160,14 @@ function addClockFace(
     const ly = Math.cos(angle) * r
     const geom = new THREE.BoxGeometry(tickW, tickLen, 0.08)
     geom.rotateZ(-angle)
-    const p = place(lx, ly, 0.25)
+    const p = place({ lx, ly, lz: 0.25 })
     ctx.mesh(geom, TEACHING_COLORS.clockHand, { ...p, yaw })
     disposables.push(geom)
   }
 
   // 时针指向 9 点钟（直面表盘时局部 -X 为左侧 9 点位置）
   const hourLen = radius * 0.56
-  const hourPos = place(-hourLen * 0.42, 0, 0.28)
+  const hourPos = place({ lx: -hourLen * 0.42, ly: 0, lz: 0.28 })
   ctx.box({
     x: hourPos.x,
     y: hourPos.y,
@@ -162,7 +181,7 @@ function addClockFace(
 
   // 分针指向 12 点钟（局部 +Y）
   const minLen = radius * 0.78
-  const minPos = place(0, minLen * 0.42, 0.3)
+  const minPos = place({ lx: 0, ly: minLen * 0.42, lz: 0.3 })
   ctx.box({
     x: minPos.x,
     y: minPos.y,
@@ -177,7 +196,7 @@ function addClockFace(
   // 中心铜轴帽
   const hubGeom = new THREE.CylinderGeometry(0.14, 0.14, 0.12, 12)
   hubGeom.rotateX(Math.PI * 0.5)
-  const hubPos = place(0, 0, 0.32)
+  const hubPos = place({ lx: 0, ly: 0, lz: 0.32 })
   ctx.mesh(hubGeom, TEACHING_COLORS.brass, { ...hubPos, yaw })
   disposables.push(hubGeom)
 }
@@ -206,22 +225,22 @@ export const teachingLandmark: Landmark = {
     const floorH = mainH / floors
     const roofY = plinthTopY + mainH
 
-    const addBoxBetween = (
-      lx: number,
-      lz: number,
-      bottomY: number,
-      topY: number,
-      w: number,
-      d: number,
-      material: number,
-    ): void => {
-      const h = Math.max(0.05, topY - bottomY)
-      ctx.box({ x: lx, y: bottomY + h * 0.5, z: lz, w, h, d, material })
+    const addBoxBetween = (boxOpts: BoxBetweenOptions): void => {
+      const h = Math.max(0.05, boxOpts.topY - boxOpts.bottomY)
+      ctx.box({
+        x: boxOpts.lx,
+        y: boxOpts.bottomY + h * 0.5,
+        z: boxOpts.lz,
+        w: boxOpts.w,
+        h,
+        d: boxOpts.d,
+        material: boxOpts.material,
+      })
     }
 
     // 实心基座（下探至 1.86 m，覆盖西侧广场低坡）
-    addBoxBetween(0, -0.1, foundationY, baseY + 0.24, 55.6, 43.2, TEACHING_COLORS.plinthDark)
-    addBoxBetween(0, -0.1, baseY + 0.24, plinthTopY, 55.0, 42.6, TEACHING_COLORS.plinthStone)
+    addBoxBetween({ lx: 0, lz: -0.1, bottomY: foundationY, topY: baseY + 0.24, w: 55.6, d: 43.2, material: TEACHING_COLORS.plinthDark })
+    addBoxBetween({ lx: 0, lz: -0.1, bottomY: baseY + 0.24, topY: plinthTopY, w: 55.0, d: 42.6, material: TEACHING_COLORS.plinthStone })
 
     // U 形五层主体：后侧主教学体块 + 左右前伸翼楼
     const rearZ = -5.8
@@ -240,11 +259,17 @@ export const teachingLandmark: Landmark = {
       mullionColor: TEACHING_COLORS.mullion,
       parapetHeight: 0.72,
     })
-    addHorizontalLouvers(ctx, 0, rearZ, plinthTopY, 54.6, rearD, floorH, floors, [
-      'back',
-      'left',
-      'right',
-    ])
+    addHorizontalLouvers({
+      ctx,
+      cx: 0,
+      cz: rearZ,
+      baseY: plinthTopY,
+      width: 54.6,
+      depth: rearD,
+      floorHeight: floorH,
+      floors,
+      faces: ['back', 'left', 'right'],
+    })
 
     const wingW = 16.4
     const wingD = 11.4
@@ -265,58 +290,87 @@ export const teachingLandmark: Landmark = {
         mullionColor: TEACHING_COLORS.mullion,
         parapetHeight: 0.72,
       })
-      addHorizontalLouvers(ctx, wx, wingZ, plinthTopY, wingW, wingD, floorH, floors, [
-        'front',
-        sx < 0 ? 'left' : 'right',
-      ])
+      addHorizontalLouvers({
+        ctx,
+        cx: wx,
+        cz: wingZ,
+        baseY: plinthTopY,
+        width: wingW,
+        depth: wingD,
+        floorHeight: floorH,
+        floors,
+        faces: ['front', sx < 0 ? 'left' : 'right'],
+      })
       // 翼楼内侧坚固石材包框柱
-      addBoxBetween(sx * 11.15, wingZ + wingD * 0.5 - 0.5, plinthTopY, roofY + 0.72, 1.35, 1.4, TEACHING_COLORS.wallWarm)
-      addBoxBetween(sx * 27.15, wingZ + wingD * 0.5 - 0.5, plinthTopY, roofY + 0.72, 1.35, 1.4, TEACHING_COLORS.wallWarm)
+      addBoxBetween({ lx: sx * 11.15, lz: wingZ + wingD * 0.5 - 0.5, bottomY: plinthTopY, topY: roofY + 0.72, w: 1.35, d: 1.4, material: TEACHING_COLORS.wallWarm })
+      addBoxBetween({ lx: sx * 27.15, lz: wingZ + wingD * 0.5 - 0.5, bottomY: plinthTopY, topY: roofY + 0.72, w: 1.35, d: 1.4, material: TEACHING_COLORS.wallWarm })
     }
 
     // 入口内凹幕墙与双层大厅背景
-    addBoxBetween(0, 10.4, plinthTopY, roofY, 22.0, 1.6, TEACHING_COLORS.glassDeep)
+    addBoxBetween({ lx: 0, lz: 10.4, bottomY: plinthTopY, topY: roofY, w: 22.0, d: 1.6, material: TEACHING_COLORS.glassDeep })
     for (let f = 1; f < floors; f++) {
-      addBoxBetween(0, 10.8, plinthTopY + f * floorH - 0.35, plinthTopY + f * floorH + 0.35, 22.2, 1.2, TEACHING_COLORS.wallLight)
+      addBoxBetween({
+        lx: 0,
+        lz: 10.8,
+        bottomY: plinthTopY + f * floorH - 0.35,
+        topY: plinthTopY + f * floorH + 0.35,
+        w: 22.2,
+        d: 1.2,
+        material: TEACHING_COLORS.wallLight,
+      })
     }
-    addBoxBetween(0, 15.0, plinthTopY, plinthTopY + 3.85, 21.8, 10.6, TEACHING_COLORS.wallWarm)
-    addBoxBetween(0, 19.9, plinthTopY, plinthTopY + 3.65, 12.2, 0.95, TEACHING_COLORS.glassDeep)
-    addBoxBetween(0, 20.42, plinthTopY + 0.35, plinthTopY + 2.85, 9.8, 0.14, TEACHING_COLORS.lobbyGlow)
+    addBoxBetween({ lx: 0, lz: 15.0, bottomY: plinthTopY, topY: plinthTopY + 3.85, w: 21.8, d: 10.6, material: TEACHING_COLORS.wallWarm })
+    addBoxBetween({ lx: 0, lz: 19.9, bottomY: plinthTopY, topY: plinthTopY + 3.65, w: 12.2, d: 0.95, material: TEACHING_COLORS.glassDeep })
+    addBoxBetween({ lx: 0, lz: 20.42, bottomY: plinthTopY + 0.35, topY: plinthTopY + 2.85, w: 9.8, d: 0.14, material: TEACHING_COLORS.lobbyGlow })
 
-    // 招牌双层海蓝波纹腰线（海纳百川意象，置于雨棚之上、 “IT” 空中廊桥下方且互不穿插）
-    const waveDeepGeom = createWaveRibbonGeometry(22.4, 0.62, 0.56, 0.24, 2.5, 0)
-    ctx.mesh(waveDeepGeom, TEACHING_COLORS.waveDeep, { x: 0, y: plinthTopY + 4.25, z: 20.1 })
+    // 招牌双层海蓝波纹腰线（波谷严格高于雨棚顶面 plinthTopY + 4.10，波峰低于 “IT” 底边 plinthTopY + 5.65）
+    const waveDeepGeom = createWaveRibbonGeometry({
+      width: 22.4,
+      height: 0.54,
+      depth: 0.56,
+      amplitude: 0.2,
+      cycles: 2.5,
+      phase: 0,
+    })
+    ctx.mesh(waveDeepGeom, TEACHING_COLORS.waveDeep, { x: 0, y: plinthTopY + 4.38, z: 20.1 })
     disposables.push(waveDeepGeom)
 
-    const waveTealGeom = createWaveRibbonGeometry(22.4, 0.5, 0.44, 0.2, 2.5, Math.PI * 0.65)
-    ctx.mesh(waveTealGeom, TEACHING_COLORS.waveTeal, { x: 0, y: plinthTopY + 4.78, z: 20.42 })
+    const waveTealGeom = createWaveRibbonGeometry({
+      width: 22.4,
+      height: 0.46,
+      depth: 0.44,
+      amplitude: 0.16,
+      cycles: 2.5,
+      phase: Math.PI * 0.65,
+    })
+    ctx.mesh(waveTealGeom, TEACHING_COLORS.waveTeal, { x: 0, y: plinthTopY + 4.86, z: 20.42 })
     disposables.push(waveTealGeom)
 
     // 招牌 “IT” 立体字母空中廊桥（面对正立面 +Z 时 -X 为左，+X 为右）
     const itZ = 18.6
     const itTieZ = 14.5
     // 回连主楼的承托系梁（确保无视觉悬空）
-    addBoxBetween(-4.6, itTieZ, plinthTopY + 5.7, plinthTopY + 6.95, 2.0, 8.2, TEACHING_COLORS.slate)
-    addBoxBetween(-4.6, itTieZ, plinthTopY + 14.65, plinthTopY + 15.9, 2.0, 8.2, TEACHING_COLORS.slate)
-    addBoxBetween(3.9, itTieZ, plinthTopY + 14.45, plinthTopY + 16.05, 2.2, 8.4, TEACHING_COLORS.slate)
-    addBoxBetween(3.9, 18.4, plinthTopY + 3.8, plinthTopY + 5.65, 2.1, 2.2, TEACHING_COLORS.wallWarm)
-    addBoxBetween(-4.6, 18.4, plinthTopY + 3.8, plinthTopY + 5.65, 2.1, 2.2, TEACHING_COLORS.wallWarm)
+    addBoxBetween({ lx: -4.6, lz: itTieZ, bottomY: plinthTopY + 5.7, topY: plinthTopY + 6.95, w: 2.0, d: 8.2, material: TEACHING_COLORS.slate })
+    addBoxBetween({ lx: -4.6, lz: itTieZ, bottomY: plinthTopY + 14.65, topY: plinthTopY + 15.9, w: 2.0, d: 8.2, material: TEACHING_COLORS.slate })
+    addBoxBetween({ lx: 3.9, lz: itTieZ, bottomY: plinthTopY + 14.45, topY: plinthTopY + 16.05, w: 2.2, d: 8.4, material: TEACHING_COLORS.slate })
+    addBoxBetween({ lx: 3.9, lz: 18.4, bottomY: plinthTopY + 3.8, topY: plinthTopY + 5.65, w: 2.1, d: 2.2, material: TEACHING_COLORS.wallWarm })
+    addBoxBetween({ lx: -4.6, lz: 18.4, bottomY: plinthTopY + 3.8, topY: plinthTopY + 5.65, w: 2.1, d: 2.2, material: TEACHING_COLORS.wallWarm })
 
     // 字母 “I”
-    addBoxBetween(-4.6, itZ, plinthTopY + 5.65, plinthTopY + 7.15, 4.4, 2.2, TEACHING_COLORS.itCasing)
-    addBoxBetween(-4.6, itZ, plinthTopY + 7.15, plinthTopY + 14.65, 2.0, 2.0, TEACHING_COLORS.itCasing)
-    addBoxBetween(-4.6, itZ, plinthTopY + 14.65, plinthTopY + 16.15, 4.4, 2.2, TEACHING_COLORS.itCasing)
-    addBoxBetween(-4.6, itZ + 1.12, plinthTopY + 5.85, plinthTopY + 6.95, 4.0, 0.24, TEACHING_COLORS.itBlue)
-    addBoxBetween(-4.6, itZ + 1.02, plinthTopY + 7.15, plinthTopY + 14.65, 1.56, 0.24, TEACHING_COLORS.itBlue)
-    addBoxBetween(-4.6, itZ + 1.12, plinthTopY + 14.85, plinthTopY + 15.95, 4.0, 0.24, TEACHING_COLORS.itBlue)
+    addBoxBetween({ lx: -4.6, lz: itZ, bottomY: plinthTopY + 5.65, topY: plinthTopY + 7.15, w: 4.4, d: 2.2, material: TEACHING_COLORS.itCasing })
+    addBoxBetween({ lx: -4.6, lz: itZ, bottomY: plinthTopY + 7.15, topY: plinthTopY + 14.65, w: 2.0, d: 2.0, material: TEACHING_COLORS.itCasing })
+    addBoxBetween({ lx: -4.6, lz: itZ, bottomY: plinthTopY + 14.65, topY: plinthTopY + 16.15, w: 4.4, d: 2.2, material: TEACHING_COLORS.itCasing })
+    addBoxBetween({ lx: -4.6, lz: itZ + 1.12, bottomY: plinthTopY + 5.85, topY: plinthTopY + 6.95, w: 4.0, d: 0.24, material: TEACHING_COLORS.itBlue })
+    addBoxBetween({ lx: -4.6, lz: itZ + 1.02, bottomY: plinthTopY + 7.15, topY: plinthTopY + 14.65, w: 1.56, d: 0.24, material: TEACHING_COLORS.itBlue })
+    addBoxBetween({ lx: -4.6, lz: itZ + 1.12, bottomY: plinthTopY + 14.85, topY: plinthTopY + 15.95, w: 4.0, d: 0.24, material: TEACHING_COLORS.itBlue })
 
     // 字母 “T”
-    addBoxBetween(3.9, itZ, plinthTopY + 5.65, plinthTopY + 14.35, 2.15, 2.1, TEACHING_COLORS.itCasing)
-    addBoxBetween(3.9, itZ, plinthTopY + 14.35, plinthTopY + 16.15, 9.4, 2.6, TEACHING_COLORS.itCasing)
-    addBoxBetween(3.9, itZ + 1.07, plinthTopY + 5.85, plinthTopY + 14.35, 1.72, 0.24, TEACHING_COLORS.itBlue)
-    addBoxBetween(3.9, itZ + 1.32, plinthTopY + 14.55, plinthTopY + 15.95, 8.95, 0.24, TEACHING_COLORS.itBlue)
+    addBoxBetween({ lx: 3.9, lz: itZ, bottomY: plinthTopY + 5.65, topY: plinthTopY + 14.35, w: 2.15, d: 2.1, material: TEACHING_COLORS.itCasing })
+    addBoxBetween({ lx: 3.9, lz: itZ, bottomY: plinthTopY + 14.35, topY: plinthTopY + 16.15, w: 9.4, d: 2.6, material: TEACHING_COLORS.itCasing })
+    addBoxBetween({ lx: 3.9, lz: itZ + 1.07, bottomY: plinthTopY + 5.85, topY: plinthTopY + 14.35, w: 1.72, d: 0.24, material: TEACHING_COLORS.itBlue })
+    addBoxBetween({ lx: 3.9, lz: itZ + 1.32, bottomY: plinthTopY + 14.55, topY: plinthTopY + 15.95, w: 8.95, d: 0.24, material: TEACHING_COLORS.itBlue })
 
-    // 入口雨棚与 “A1 教学楼” 牌匾（无校徽）
+    // 入口雨棚与 “A1 教学楼” 牌匾（无校徽）；柱脚位于 z = 22.77（底座 z ∈ [22.54, 23.00]）
     addEntranceCanopy(ctx, {
       x: 0,
       z: 21.45,
@@ -328,7 +382,7 @@ export const teachingLandmark: Landmark = {
       trimColor: TEACHING_COLORS.slate,
       columnColor: TEACHING_COLORS.slate,
       withColumns: true,
-      columnHeight: 3.65,
+      columnHeight: 3.64,
     })
 
     addSignBoard(ctx, {
@@ -347,29 +401,40 @@ export const teachingLandmark: Landmark = {
       disposables,
     })
 
-    // 迎宾大台阶（由广场西侧低坡衔接至 plinthTopY，严控于 landingPoint=30 m 内侧）
-    const stepOuterZ = 26.5
+    // 实心入口平台前延至 z = 23.2（完整承托雨棚双柱底座并留出 0.2 m 边沿），再无缝衔接迎宾大台阶
+    const platformBackZ = 19.5
+    const platformFrontZ = 23.2
+    const stepRun = 4.0
+    const stepOuterZ = platformFrontZ + stepRun
     const stepWorld = localToWorldXZ(placement, 0, stepOuterZ)
     const stepGroundY = Math.min(baseY - 0.1, terrain.heightAt(stepWorld.x, stepWorld.z))
     const stepBaseY = stepGroundY - 0.08
-    addBoxBetween(0, 20.9, foundationY, plinthTopY, 16.4, 2.8, TEACHING_COLORS.plinthStone)
+    addBoxBetween({
+      lx: 0,
+      lz: (platformBackZ + platformFrontZ) * 0.5,
+      bottomY: foundationY,
+      topY: plinthTopY,
+      w: 16.4,
+      d: platformFrontZ - platformBackZ,
+      material: TEACHING_COLORS.plinthStone,
+    })
     addStoneSteps(ctx, {
       x: 0,
-      z: 24.3,
+      z: platformFrontZ + stepRun * 0.5,
       baseY: stepBaseY,
       width: 14.4,
       rise: plinthTopY - stepBaseY,
-      run: 4.4,
-      steps: 15,
+      run: stepRun,
+      steps: 16,
       foundationDepth: Math.max(0.8, stepBaseY - foundationY),
       color: TEACHING_COLORS.plinthStone,
       cheekWallColor: TEACHING_COLORS.plinthDark,
     })
 
-    // 两侧现代庭院灯
+    // 两侧现代庭院灯（退开至大台阶坡脚外侧）
     for (const sx of [-1, 1] as const) {
       const lx = sx * 8.9
-      const lz = 26.1
+      const lz = 26.9
       const lw = localToWorldXZ(placement, lx, lz)
       addLampPost(ctx, {
         x: lx,
@@ -382,38 +447,38 @@ export const teachingLandmark: Landmark = {
 
     // 屋顶标志性四面钟楼（指针恒指 9:00）
     const towerZ = 5.4
-    addBoxBetween(0, towerZ, roofY - 0.1, roofY + 1.4, 6.8, 6.8, TEACHING_COLORS.wallWarm)
-    addBoxBetween(0, towerZ, roofY + 1.4, roofY + 1.75, 7.2, 7.2, TEACHING_COLORS.slate)
-    addBoxBetween(0, towerZ, roofY + 1.75, roofY + 5.75, 5.4, 5.4, TEACHING_COLORS.wallLight)
+    addBoxBetween({ lx: 0, lz: towerZ, bottomY: roofY - 0.1, topY: roofY + 1.4, w: 6.8, d: 6.8, material: TEACHING_COLORS.wallWarm })
+    addBoxBetween({ lx: 0, lz: towerZ, bottomY: roofY + 1.4, topY: roofY + 1.75, w: 7.2, d: 7.2, material: TEACHING_COLORS.slate })
+    addBoxBetween({ lx: 0, lz: towerZ, bottomY: roofY + 1.75, topY: roofY + 5.75, w: 5.4, d: 5.4, material: TEACHING_COLORS.wallLight })
     for (const sx of [-1, 1] as const) {
       for (const sz of [-1, 1] as const) {
-        addBoxBetween(sx * 2.55, towerZ + sz * 2.55, roofY + 1.75, roofY + 9.95, 0.62, 0.62, TEACHING_COLORS.slate)
+        addBoxBetween({ lx: sx * 2.55, lz: towerZ + sz * 2.55, bottomY: roofY + 1.75, topY: roofY + 9.95, w: 0.62, d: 0.62, material: TEACHING_COLORS.slate })
       }
-      addBoxBetween(sx * 2.74, towerZ, roofY + 2.4, roofY + 5.1, 0.14, 1.35, TEACHING_COLORS.glassDeep)
+      addBoxBetween({ lx: sx * 2.74, lz: towerZ, bottomY: roofY + 2.4, topY: roofY + 5.1, w: 0.14, d: 1.35, material: TEACHING_COLORS.glassDeep })
     }
     for (const sz of [-1, 1] as const) {
-      addBoxBetween(0, towerZ + sz * 2.74, roofY + 2.4, roofY + 5.1, 1.35, 0.14, TEACHING_COLORS.glassDeep)
+      addBoxBetween({ lx: 0, lz: towerZ + sz * 2.74, bottomY: roofY + 2.4, topY: roofY + 5.1, w: 1.35, d: 0.14, material: TEACHING_COLORS.glassDeep })
     }
 
     // 时钟舱与挑檐帽
-    addBoxBetween(0, towerZ, roofY + 5.75, roofY + 9.95, 5.6, 5.6, TEACHING_COLORS.louver)
-    addBoxBetween(0, towerZ, roofY + 9.95, roofY + 10.52, 6.75, 6.75, TEACHING_COLORS.slate)
+    addBoxBetween({ lx: 0, lz: towerZ, bottomY: roofY + 5.75, topY: roofY + 9.95, w: 5.6, d: 5.6, material: TEACHING_COLORS.louver })
+    addBoxBetween({ lx: 0, lz: towerZ, bottomY: roofY + 9.95, topY: roofY + 10.52, w: 6.75, d: 6.75, material: TEACHING_COLORS.slate })
 
     const clockY = roofY + 7.82
     const clockOffset = 2.82
     const clockRadius = 1.56
-    addClockFace(ctx, 0, clockY, towerZ + clockOffset, clockRadius, 0, disposables)
-    addClockFace(ctx, 0, clockY, towerZ - clockOffset, clockRadius, Math.PI, disposables)
-    addClockFace(ctx, clockOffset, clockY, towerZ, clockRadius, Math.PI * 0.5, disposables)
-    addClockFace(ctx, -clockOffset, clockY, towerZ, clockRadius, -Math.PI * 0.5, disposables)
+    addClockFace({ ctx, cx: 0, cy: clockY, cz: towerZ + clockOffset, radius: clockRadius, yaw: 0, disposables })
+    addClockFace({ ctx, cx: 0, cy: clockY, cz: towerZ - clockOffset, radius: clockRadius, yaw: Math.PI, disposables })
+    addClockFace({ ctx, cx: clockOffset, cy: clockY, cz: towerZ, radius: clockRadius, yaw: Math.PI * 0.5, disposables })
+    addClockFace({ ctx, cx: -clockOffset, cy: clockY, cz: towerZ, radius: clockRadius, yaw: -Math.PI * 0.5, disposables })
 
     // 钟楼攒尖顶与避雷针/铜尖顶
     const capGeom = new THREE.ConeGeometry(4.2, 2.35, 4)
     capGeom.rotateY(Math.PI * 0.25)
     ctx.mesh(capGeom, TEACHING_COLORS.slate, { x: 0, y: roofY + 11.7, z: towerZ })
     disposables.push(capGeom)
-    addBoxBetween(0, towerZ, roofY + 12.7, roofY + 13.08, 0.62, 0.62, TEACHING_COLORS.brass)
-    addBoxBetween(0, towerZ, roofY + 13.08, roofY + 14.35, 0.16, 0.16, TEACHING_COLORS.brass)
+    addBoxBetween({ lx: 0, lz: towerZ, bottomY: roofY + 12.7, topY: roofY + 13.08, w: 0.62, d: 0.62, material: TEACHING_COLORS.brass })
+    addBoxBetween({ lx: 0, lz: towerZ, bottomY: roofY + 13.08, topY: roofY + 14.35, w: 0.16, d: 0.16, material: TEACHING_COLORS.brass })
   },
 
   colliders(placement: LandmarkPlacement): Collider[] {
