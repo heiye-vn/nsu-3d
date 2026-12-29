@@ -10,12 +10,14 @@ import {
   type Viewpoint,
 } from '../landmarks/types.ts'
 import { buildBuilding, createBuildingMaterials } from './building.ts'
+import { buildCampusFoliage } from './foliage.ts'
 import { buildGround } from './ground.ts'
 
 export interface BuiltCampus {
   root: THREE.Group
   buildingsGroup: THREE.Group
   groundGroup: THREE.Group
+  foliageGroup: THREE.Group
   landmarksGroup: THREE.Group
   landmarkPlacements: Map<LandmarkId, LandmarkPlacement>
   viewpointMap: Map<LandmarkId, Viewpoint[]>
@@ -24,6 +26,7 @@ export interface BuiltCampus {
   stats: {
     buildingCount: number
     landmarkCount: number
+    treeCount: number
     drawCalls: number
     estimatedCount: number
   }
@@ -186,6 +189,10 @@ export function buildCampus(opts: {
 
   root.add(landmarksGroup)
 
+  const foliage = buildCampusFoliage({ data, terrain, collision, quality })
+  const foliageGroup = foliage.group
+  root.add(foliageGroup)
+
   const setAuditMode = (enabled: boolean): void => {
     buildingsGroup.userData.auditMode = enabled
     for (let i = 0; i < estimatedWalls.length; i++) {
@@ -231,6 +238,7 @@ export function buildCampus(opts: {
     root,
     buildingsGroup,
     groundGroup,
+    foliageGroup,
     landmarksGroup,
     landmarkPlacements,
     viewpointMap,
@@ -239,6 +247,7 @@ export function buildCampus(opts: {
     stats: {
       buildingCount,
       landmarkCount: landmarks.length,
+      treeCount: foliage.treeCount,
       drawCalls: countMeshes(root),
       estimatedCount,
     },

@@ -421,4 +421,73 @@ describe('terrain sampler', () => {
     const promenadeOutsideH = sampler.heightAt(-110, 18)
     expect(Math.abs(lakeCorridorH - promenadeOutsideH)).toBeLessThan(1e-4)
   })
+
+  it('flattens North and South lake basins below plaza-lake-promenade with vertex elevation spread < 0.15 m', async () => {
+    const root = process.cwd()
+    const [pngBuf, metaRaw, editsRaw, campusRaw] = await Promise.all([
+      readFile(path.join(root, 'data/terrain.png')),
+      readFile(path.join(root, 'data/terrain-meta.json'), 'utf8'),
+      readFile(path.join(root, 'data/terrain-edits.json'), 'utf8'),
+      readFile(path.join(root, 'data/campus.geojson'), 'utf8'),
+    ])
+    const metaData = JSON.parse(metaRaw) as TerrainMeta
+    const editsData = JSON.parse(editsRaw) as TerrainEdit[]
+    const campus = parseCampusGeoJSON(JSON.parse(campusRaw))
+    const arrayBuffer = pngBuf.buffer.slice(pngBuf.byteOffset, pngBuf.byteOffset + pngBuf.byteLength)
+    const heightGrid = await decodeTerrainPng(arrayBuffer)
+    const sampler = createTerrainSampler(
+      heightGrid,
+      metaData,
+      editsData,
+      campus.buildings.map((b) => b.ring),
+    )
+
+    const pointInPoly = (x: number, z: number, ring: Point2D[]): boolean => {
+      let inside = false
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const xi = ring[i].x
+        const zi = ring[i].z
+        const xj = ring[j].x
+        const zj = ring[j].z
+        if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) {
+          inside = !inside
+        }
+      }
+      return inside
+    }
+
+    const prom = campus.plazas.find((p) => p.id === 'plaza-lake-promenade')
+    expect(prom).toBeDefined()
+    const promY = sampler.heightAt(prom!.center.x, prom!.center.z)
+
+    for (const waterId of ['osm-water-1214072214', 'osm-water-1214072213']) {
+      const water = campus.waters.find((w) => w.id === waterId)
+      expect(water).toBeDefined()
+      let minX = Infinity
+      let maxX = -Infinity
+      let minZ = Infinity
+      let maxZ = -Infinity
+      const ys: number[] = []
+      for (const p of water!.ring) {
+        if (p.x < minX) minX = p.x
+        if (p.x > maxX) maxX = p.x
+        if (p.z < minZ) minZ = p.z
+        if (p.z > maxZ) maxZ = p.z
+        ys.push(sampler.heightAt(p.x, p.z))
+      }
+      for (let x = minX; x <= maxX; x += 3) {
+        for (let z = minZ; z <= maxZ; z += 3) {
+          if (pointInPoly(x, z, water!.ring)) {
+            ys.push(sampler.heightAt(x, z))
+          }
+        }
+      }
+      const minY = Math.min(...ys)
+      const maxY = Math.max(...ys)
+      const spread = maxY - minY
+      expect(spread, `${waterId} 湖盆波幅应 < 0.15 m（实际 ${spread.toFixed(4)} m）`).toBeLessThan(0.15)
+      // 湖面应低于湖心观景平台，保证观景平台与连廊干燥不淹水
+      expect(maxY, `${waterId} 湖面应低于 plaza-lake-promenade`).toBeLessThan(promY - 0.15)
+    }
+  })
 })

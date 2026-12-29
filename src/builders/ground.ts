@@ -19,6 +19,15 @@ const ROAD_Y_BIAS = 0.15
 const WATER_COLLIDER_PAD_BELOW = 2.0
 const WATER_COLLIDER_PAD_ABOVE = 4.0
 
+const BANK_SAMPLE_STEP = 5.0
+const BANK_INNER_OFFSET = 0.22
+const BANK_OUTER_TOP_OFFSET = 0.62
+const BANK_OUTER_BOT_OFFSET = 0.7
+const BANK_HEIGHT_ABOVE_WATER = 0.24
+const BANK_INNER_DEPTH = 0.55
+const BANK_OUTER_DEPTH = 0.45
+const BANK_MAX_MITER = 2.0
+
 interface DrapeOptions {
   yBias: number
   maxEdge: number
@@ -334,6 +343,166 @@ function buildDrapedRoadGeometry(
   return geom
 }
 
+function signedAreaXZ(ring: Point2D[]): number {
+  let sum = 0
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]
+    const b = ring[(i + 1) % ring.length]
+    sum += a.x * b.z - b.x * a.z
+  }
+  return sum * 0.5
+}
+
+function resampleClosedRing(ring: Point2D[], maxStep: number): Point2D[] {
+  const out: Point2D[] = []
+  const n = ring.length
+  for (let i = 0; i < n; i++) {
+    const a = ring[i]
+    const b = ring[(i + 1) % n]
+    const len = Math.hypot(b.x - a.x, b.z - a.z)
+    const segs = Math.max(1, Math.ceil(len / maxStep))
+    for (let s = 0; s < segs; s++) {
+      const t = s / segs
+      out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t })
+    }
+  }
+  return out
+}
+
+function buildWaterBankGeometry(
+  ring: Point2D[],
+  terrain: TerrainSampler,
+): THREE.BufferGeometry | null {
+  const clean = sanitizeOpenRing(ring)
+  if (clean.length < 3) return null
+
+  const area = signedAreaXZ(clean)
+  if (Math.abs(area) < 1e-4) return null
+  // 在 +Y 朝上的 XZ 平面，俯视 CCW（area < 0）时边 (dx, dz) 外法线为 (-dz, dx)
+  const outSign = area < 0 ? 1 : -1
+
+  const pts = resampleClosedRing(clean, BANK_SAMPLE_STEP)
+  const n = pts.length
+  if (n < 3) return null
+
+  const miterX: number[] = new Array(n)
+  const miterZ: number[] = new Array(n)
+  for (let i = 0; i < n; i++) {
+    const prev = pts[(i - 1 + n) % n]
+    const cur = pts[i]
+    const next = pts[(i + 1) % n]
+
+    const e0x = cur.x - prev.x
+    const e0z = cur.z - prev.z
+    const l0 = Math.hypot(e0x, e0z) || 1
+    const n0x = (-e0z * outSign) / l0
+    const n0z = (e0x * outSign) / l0
+
+    const e1x = next.x - cur.x
+    const e1z = next.z - cur.z
+    const l1 = Math.hypot(e1x, e1z) || 1
+    const n1x = (-e1z * outSign) / l1
+    const n1z = (e1x * outSign) / l1
+
+    let bx = n0x + n1x
+    let bz = n0z + n1z
+    const bLen = Math.hypot(bx, bz)
+    if (bLen < 1e-4) {
+      miterX[i] = n1x
+      miterZ[i] = n1z
+    } else {
+      bx /= bLen
+      bz /= bLen
+      const denom = bx * n1x + bz * n1z
+      const scale = denom > 1e-3 ? Math.min(BANK_MAX_MITER, 1 / denom) : 1
+      miterX[i] = bx * scale
+      miterZ[i] = bz * scale
+    }
+  }
+
+  type Vec3 = [number, number, number]
+  const stations: [Vec3, Vec3, Vec3, Vec3][] = new Array(n)
+  for (let i = 0; i < n; i++) {
+    const p = pts[i]
+    const mx = miterX[i]
+    const mz = miterZ[i]
+    const waterY = terrain.heightAt(p.x, p.z) + WATER_Y_BIAS
+
+    const ix = p.x - mx * BANK_INNER_OFFSET
+    const iz = p.z - mz * BANK_INNER_OFFSET
+    const otx = p.x + mx * BANK_OUTER_TOP_OFFSET
+    const otz = p.z + mz * BANK_OUTER_TOP_OFFSET
+    const obx = p.x + mx * BANK_OUTER_BOT_OFFSET
+    const obz = p.z + mz * BANK_OUTER_BOT_OFFSET
+
+    const shoreTopY = terrain.heightAt(otx, otz)
+    const shoreBotY = terrain.heightAt(obx, obz)
+    const copingTopY = waterY + BANK_HEIGHT_ABOVE_WATER
+
+    stations[i] = [
+      [ix, waterY - BANK_INNER_DEPTH, iz],
+      [ix, copingTopY, iz],
+      [otx, Math.max(copingTopY, shoreTopY + 0.06), otz],
+      [obx, Math.min(waterY - 0.25, shoreBotY - BANK_OUTER_DEPTH), obz],
+    ]
+  }
+
+  const positions: number[] = []
+  const normals: number[] = []
+  const uvs: number[] = []
+
+  const pushTri = (a: Vec3, b: Vec3, c: Vec3, uvA: [number, number], uvB: [number, number], uvC: [number, number]) => {
+    const ux = b[0] - a[0]
+    const uy = b[1] - a[1]
+    const uz = b[2] - a[2]
+    const vx = c[0] - a[0]
+    const vy = c[1] - a[1]
+    const vz = c[2] - a[2]
+    let nx = uy * vz - uz * vy
+    let ny = uz * vx - ux * vz
+    let nz = ux * vy - uy * vx
+    const len = Math.hypot(nx, ny, nz) || 1
+    nx /= len
+    ny /= len
+    nz /= len
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+    normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz)
+    uvs.push(uvA[0], uvA[1], uvB[0], uvB[1], uvC[0], uvC[1])
+  }
+
+  const pushQuad = (a0: Vec3, a1: Vec3, b1: Vec3, b0: Vec3, u0: number, u1: number, vLen: number) => {
+    if (outSign > 0) {
+      pushTri(a0, b1, b0, [u0, 0], [u1, vLen], [u1, 0])
+      pushTri(a0, a1, b1, [u0, 0], [u0, vLen], [u1, vLen])
+    } else {
+      pushTri(a0, b0, b1, [u0, 0], [u1, 0], [u1, vLen])
+      pushTri(a0, b1, a1, [u0, 0], [u1, vLen], [u0, vLen])
+    }
+  }
+
+  let perimeter = 0
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n
+    const segLen = Math.hypot(pts[j].x - pts[i].x, pts[j].z - pts[i].z)
+    const u0 = perimeter * 0.25
+    const u1 = (perimeter + segLen) * 0.25
+    perimeter += segLen
+
+    const s0 = stations[i]
+    const s1 = stations[j]
+    // 0->1 内立面（朝水）、1->2 青石压顶（朝上）、2->3 外护坡裙边（朝岸外）
+    pushQuad(s0[0], s0[1], s1[1], s1[0], u0, u1, 0.35)
+    pushQuad(s0[1], s0[2], s1[2], s1[1], u0, u1, 0.45)
+    pushQuad(s0[2], s0[3], s1[3], s1[2], u0, u1, 0.4)
+  }
+
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  return geom
+}
+
 function isGreenInsidePlaza(green: PolygonFeature, plazas: PolygonFeature[]): boolean {
   for (let i = 0; i < plazas.length; i++) {
     if (pointInPolygon(green.center.x, green.center.z, plazas[i].ring)) {
@@ -372,24 +541,33 @@ export function buildGround(opts: {
   const waterMat =
     quality === 'high'
       ? new THREE.MeshStandardMaterial({
-          color: 0x4f849c,
-          roughness: 0.14,
-          metalness: 0.38,
+          color: 0x326e7f,
+          roughness: 0.09,
+          metalness: 0.45,
+          envMapIntensity: 1.35,
           transparent: true,
-          opacity: 0.88,
+          opacity: 0.86,
           polygonOffset: true,
           polygonOffsetFactor: -2,
           polygonOffsetUnits: -2,
         })
       : new THREE.MeshStandardMaterial({
-          color: 0x4f849c,
-          roughness: 0.35,
-          metalness: 0.15,
+          color: 0x3e7487,
+          roughness: 0.34,
+          metalness: 0.14,
           transparent: false,
           polygonOffset: true,
           polygonOffsetFactor: -2,
           polygonOffsetUnits: -2,
         })
+  const waterBankMat =
+    quality === 'high'
+      ? new THREE.MeshStandardMaterial({
+          color: 0x7b8184,
+          roughness: 0.88,
+          metalness: 0.05,
+        })
+      : null
   const plazaMat = new THREE.MeshStandardMaterial({
     color: 0xcbc6bc,
     roughness: 0.88,
@@ -422,6 +600,9 @@ export function buildGround(opts: {
     [infieldGreenMat, 'ground-greens-infield'],
     [roadMat, 'ground-roads'],
   ])
+  if (waterBankMat) {
+    layerNames.set(waterBankMat, 'ground-water-banks')
+  }
 
   const tempGeometries: THREE.BufferGeometry[] = []
 
@@ -452,6 +633,14 @@ export function buildGround(opts: {
     if (geom) {
       ctx.mesh(geom, waterMat)
       tempGeometries.push(geom)
+    }
+
+    if (waterBankMat) {
+      const bankGeom = buildWaterBankGeometry(water.ring, terrain)
+      if (bankGeom) {
+        ctx.mesh(bankGeom, waterBankMat)
+        tempGeometries.push(bankGeom)
+      }
     }
 
     let minY = terrain.heightAt(water.center.x, water.center.z)
