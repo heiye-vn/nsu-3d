@@ -290,6 +290,52 @@ describe('innovation and landscape landmarks contract (sovo, lake-corridor, plaz
       expect(pad.z + pad.d * 0.5).toBeLessThanOrEqual(platform!.z + platform!.d * 0.5)
       expect(Math.abs(pad.y - pad.h * 0.5 - plinthTopY)).toBeLessThanOrEqual(0.03)
     }
+
+    // 审计入口两侧长椅实心石座深嵌真实坡面（两端与中心零悬空），且椅腿紧贴石座顶面
+    for (const sx of [-1, 1] as const) {
+      const benchX = sx * 12.4
+      const benchZ = 39.2
+      const benchLen = 2.4
+      const benchPad = boxes.find(
+        (b) =>
+          Math.abs(b.x - benchX) < 0.05 &&
+          Math.abs(b.z - benchZ) < 0.05 &&
+          Math.abs(b.w - (benchLen + 0.36)) < 0.05 &&
+          Math.abs(b.d - 0.96) < 0.05,
+      )
+      expect(benchPad, `expected grounded stone plinth under SOVO bench sx=${sx}`).toBeDefined()
+      const padBotY = benchPad!.y - benchPad!.h * 0.5
+      const padTopY = benchPad!.y + benchPad!.h * 0.5
+
+      const padHalfW = benchPad!.w * 0.5
+      const padHalfD = benchPad!.d * 0.5
+      for (const pt of [
+        { lx: benchX, lz: benchZ },
+        { lx: benchX - benchLen * 0.5, lz: benchZ },
+        { lx: benchX + benchLen * 0.5, lz: benchZ },
+        { lx: benchX - padHalfW, lz: benchZ - padHalfD },
+        { lx: benchX + padHalfW, lz: benchZ - padHalfD },
+        { lx: benchX - padHalfW, lz: benchZ + padHalfD },
+        { lx: benchX + padHalfW, lz: benchZ + padHalfD },
+      ]) {
+        const w = localToWorldXZ(placement, pt.lx, pt.lz)
+        const gy = terrain.heightAt(w.x, w.z)
+        expect(padBotY).toBeLessThanOrEqual(gy - 0.5 + 1e-4)
+        expect(padTopY).toBeGreaterThanOrEqual(gy)
+      }
+
+      const benchLegs = boxes.filter(
+        (b) =>
+          Math.abs(b.z - benchZ) < 0.05 &&
+          Math.abs(b.w - 0.1) < 0.01 &&
+          Math.abs(b.h - 0.44) < 0.01 &&
+          Math.abs(b.x - benchX) <= benchLen * 0.5,
+      )
+      expect(benchLegs).toHaveLength(2)
+      for (const leg of benchLegs) {
+        expect(Math.abs(leg.y - leg.h * 0.5 - padTopY)).toBeLessThanOrEqual(0.01)
+      }
+    }
   })
 
   it('builds lakeCorridorLandmark keeping plaza-lake-promenade walkway and landingPoint completely unobstructed', async () => {

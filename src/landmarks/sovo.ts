@@ -586,7 +586,37 @@ export const sovoLandmark: Landmark = {
         material: SOVO_COLORS.hedgeLight,
       })
 
-      addBench(ctx, { x: sx * 12.4, z: 39.2, baseY: pGround, length: 2.4 })
+      // 在长椅实际坐标及两端/四角采样真实坡面，下设实心石座延伸至最低坡面以下 0.5m，杜绝悬空
+      const benchX = sx * 12.4
+      const benchZ = 39.2
+      const benchLen = 2.4
+      const benchPadW = benchLen + 0.36
+      const benchPadD = 0.96
+      const benchSampleYs = [
+        { lx: benchX, lz: benchZ },
+        { lx: benchX - benchLen * 0.5, lz: benchZ },
+        { lx: benchX + benchLen * 0.5, lz: benchZ },
+        { lx: benchX - benchPadW * 0.5, lz: benchZ - benchPadD * 0.5 },
+        { lx: benchX + benchPadW * 0.5, lz: benchZ - benchPadD * 0.5 },
+        { lx: benchX - benchPadW * 0.5, lz: benchZ + benchPadD * 0.5 },
+        { lx: benchX + benchPadW * 0.5, lz: benchZ + benchPadD * 0.5 },
+      ].map((pt) => {
+        const w = localToWorldXZ(placement, pt.lx, pt.lz)
+        return terrain.heightAt(w.x, w.z)
+      })
+      const benchMinY = Math.min(...benchSampleYs)
+      const benchMaxY = Math.max(...benchSampleYs)
+      const benchPadTopY = benchMaxY + 0.04
+      addBoxBetween({
+        lx: benchX,
+        lz: benchZ,
+        bottomY: benchMinY - 0.5,
+        topY: benchPadTopY,
+        w: benchPadW,
+        d: benchPadD,
+        material: SOVO_COLORS.plinthStone,
+      })
+      addBench(ctx, { x: benchX, z: benchZ, baseY: benchPadTopY, length: benchLen })
 
       const lx = sx * 9.8
       const lz = 41.2
