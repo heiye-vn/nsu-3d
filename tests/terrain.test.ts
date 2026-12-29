@@ -1,0 +1,302 @@
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import * as THREE from 'three'
+import { describe, expect, it } from 'vitest'
+import type { Point2D } from '../src/core/geo'
+import {
+  buildTerrainGroup,
+  createTerrainSampler,
+  decodeTerrainPng,
+  type TerrainEdit,
+  type TerrainMeta,
+} from '../src/core/terrain'
+
+function makeSlopedGrid(
+  width: number,
+  height: number,
+  meta: TerrainMeta,
+  fn: (x: number, z: number) => number,
+): Uint16Array {
+  const grid = new Uint16Array(width * height)
+  const span = meta.maxElev - meta.minElev
+  for (let row = 0; row < height; row++) {
+    const z = meta.minZ + (row / (height - 1)) * (meta.maxZ - meta.minZ)
+    for (let col = 0; col < width; col++) {
+      const x = meta.minX + (col / (width - 1)) * (meta.maxX - meta.minX)
+      const elev = fn(x, z)
+      const norm = span === 0 ? 0 : Math.min(1, Math.max(0, (elev - meta.minElev) / span))
+      grid[row * width + col] = Math.round(norm * 65535)
+    }
+  }
+  return grid
+}
+
+describe('terrain sampler', () => {
+  const meta: TerrainMeta = {
+    width: 33,
+    height: 33,
+    minX: -160,
+    maxX: 160,
+    minZ: -160,
+    maxZ: 160,
+    minElev: 680,
+    maxElev: 760,
+    campusOriginElev: 720,
+  }
+
+  it('bilinearly interpolates smoothly between grid samples (0.5 m step diff < 0.5 m)', () => {
+    const grid = makeSlopedGrid(meta.width, meta.height, meta, (x, z) => {
+      return 720 + 0.08 * x + 0.05 * z + 6 * Math.sin(x * 0.03) * Math.cos(z * 0.03)
+    })
+    const sampler = createTerrainSampler(grid, meta, [], [])
+
+    // 中心点相对高程应接近 0
+    expect(Math.abs(sampler.heightAt(0, 0))).toBeLessThan(0.05)
+
+    // 任意相邻 0.5 m 采样点高差严格小于 0.5 m
+    let prev = sampler.heightAt(-40, -25)
+    for (let step = 1; step <= 160; step++) {
+      const x = -40 + step * 0.5
+      const h = sampler.heightAt(x, -25)
+      expect(Number.isFinite(h)).toBe(true)
+      expect(Math.abs(h - prev)).toBeLessThan(0.5)
+      prev = h
+    }
+
+    // 坡度应为正且与解析梯度量级接近 (sqrt(0.08^2 + 0.05^2) ~ 0.094)
+    const slope = sampler.slopeAt(12, 18)
+    expect(Number.isFinite(slope)).toBe(true)
+    expect(slope).toBeGreaterThan(0.01)
+  })
+
+  it('flattens convex building pads to exact centroid elevation and blends smoothly outside', () => {
+    // 明显倾斜的自然坡面：从西向东抬升 0.2 m/m
+    const grid = makeSlopedGrid(meta.width, meta.height, meta, (x, z) => 720 + 0.2 * x + 0.05 * z)
+    const rawSampler = createTerrainSampler(grid, meta, [], [])
+
+    const pad: Point2D[] = [
+      { x: -20, z: -15 },
+      { x: 20, z: -15 },
+      { x: 20, z: 15 },
+      { x: -20, z: 15 },
+    ]
+    const sampler = createTerrainSampler(grid, meta, [], [pad])
+
+    const centerH = sampler.heightAt(0, 0)
+    const samplePoints: Point2D[] = [
+      { x: -19.5, z: -14.5 },
+      { x: -10, z: 0 },
+      { x: 0, z: 14.5 },
+      { x: 19.5, z: -5 },
+      { x: 19.5, z: 14.5 },
+    ]
+    for (const pt of samplePoints) {
+      expect(Math.abs(sampler.heightAt(pt.x, pt.z) - centerH)).toBeLessThan(1e-4)
+    }
+
+    // 压平后内部坡度应接近 0
+    expect(sampler.slopeAt(0, 0)).toBeLessThan(1e-3)
+
+    // 边缘 blendMeters 外侧过渡区应介于平台高与自然坡面高之间
+    const naturalEast = rawSampler.heightAt(22, 0)
+    const blendedEast = sampler.heightAt(22, 0)
+    expect(blendedEast).toBeGreaterThan(centerH)
+    expect(blendedEast).toBeLessThan(naturalEast)
+
+    // 远离平台后恢复自然坡面
+    expect(Math.abs(sampler.heightAt(50, 0) - rawSampler.heightAt(50, 0))).toBeLessThan(1e-4)
+  })
+
+  it('handles concave L/U-shaped building pads without flattening the exterior notch', () => {
+    const grid = makeSlopedGrid(meta.width, meta.height, meta, (x, z) => 720 + 0.25 * x + 0.1 * z)
+    const rawSampler = createTerrainSampler(grid, meta, [], [])
+
+    // U 形凹多边形：开口朝北（z = -20），内庭凹槽 x ∈ [-10, 10], z ∈ [-20, 5]
+    const uPad: Point2D[] = [
+      { x: -30, z: -20 },
+      { x: -10, z: -20 },
+      { x: -10, z: 5 },
+      { x: 10, z: 5 },
+      { x: 10, z: -20 },
+      { x: 30, z: -20 },
+      { x: 30, z: 25 },
+      { x: -30, z: 25 },
+    ]
+    const sampler = createTerrainSampler(grid, meta, [], [uPad])
+
+    // U 形实体内部不同翅翼上的点必须处于完全相同的平台高程（误差 < 1e-4）
+    const leftWing = sampler.heightAt(-20, -10)
+    const rightWing = sampler.heightAt(20, -10)
+    const bottomBar = sampler.heightAt(0, 15)
+    expect(Math.abs(leftWing - rightWing)).toBeLessThan(1e-4)
+    expect(Math.abs(leftWing - bottomBar)).toBeLessThan(1e-4)
+
+    // 凹槽开口中央（距三面墙均 > blendMeters）不应被压平到翅翼高度，应保持自然坡面
+    const notchPoint = { x: 0, z: -12 }
+    const notchH = sampler.heightAt(notchPoint.x, notchPoint.z)
+    const rawNotchH = rawSampler.heightAt(notchPoint.x, notchPoint.z)
+    expect(Math.abs(notchH - rawNotchH)).toBeLessThan(0.25)
+  })
+
+  it('applies plaza, road-smooth, and ramp edits accurately', () => {
+    const grid = makeSlopedGrid(meta.width, meta.height, meta, (x, z) => 720 + 0.15 * x + 0.05 * z)
+
+    const edits: TerrainEdit[] = [
+      {
+        kind: 'plaza',
+        id: 'test-plaza',
+        polygon: [
+          { x: -20, z: -60 },
+          { x: 20, z: -60 },
+          { x: 20, z: -30 },
+          { x: -20, z: -30 },
+        ],
+        elevation: 2.5,
+        blendMeters: 6,
+      },
+      {
+        kind: 'ramp',
+        id: 'test-ramp',
+        line: [
+          { x: -20, z: 50 },
+          { x: 20, z: 50 },
+        ],
+        width: 8,
+        startElev: 0,
+        endElev: 4,
+        blendMeters: 4,
+      },
+      {
+        kind: 'road-smooth',
+        id: 'test-road',
+        line: [
+          { x: -80, z: 90 },
+          { x: 80, z: 90 },
+        ],
+        width: 6,
+        blendMeters: 5,
+      },
+    ]
+
+    const sampler = createTerrainSampler(grid, meta, edits, [])
+
+    // 广场内部严格等于固定标高 2.5
+    expect(Math.abs(sampler.heightAt(0, -45) - 2.5)).toBeLessThan(1e-4)
+    expect(Math.abs(sampler.heightAt(-18, -58) - 2.5)).toBeLessThan(1e-4)
+
+    // 坡道沿线线性抬升 0 -> 4
+    expect(Math.abs(sampler.heightAt(-20, 50) - 0)).toBeLessThan(1e-4)
+    expect(Math.abs(sampler.heightAt(0, 50) - 2)).toBeLessThan(1e-4)
+    expect(Math.abs(sampler.heightAt(20, 50) - 4)).toBeLessThan(1e-4)
+
+    // 道路平滑中心线有限且连续
+    const roadMid = sampler.heightAt(0, 90)
+    expect(Number.isFinite(roadMid)).toBe(true)
+    expect(Math.abs(sampler.heightAt(0.5, 90) - roadMid)).toBeLessThan(0.5)
+  })
+
+  it('handles out-of-bounds and non-finite coordinates safely without NaN', () => {
+    const grid = makeSlopedGrid(meta.width, meta.height, meta, (x, z) => 720 + 0.1 * x - 0.05 * z)
+    const sampler = createTerrainSampler(grid, meta, [], [])
+
+    expect(sampler.inBounds(0, 0)).toBe(true)
+    expect(sampler.inBounds(meta.maxX, meta.minZ)).toBe(true)
+    expect(sampler.inBounds(99999, -99999)).toBe(false)
+    expect(sampler.inBounds(NaN, 0)).toBe(false)
+
+    const farH = sampler.heightAt(99999, -99999)
+    const cornerH = sampler.heightAt(meta.maxX, meta.minZ)
+    expect(Number.isNaN(farH)).toBe(false)
+    expect(Number.isFinite(farH)).toBe(true)
+    expect(farH).toBeCloseTo(cornerH, 6)
+
+    expect(Number.isFinite(sampler.heightAt(NaN, Infinity))).toBe(true)
+    expect(Number.isFinite(sampler.slopeAt(99999, -99999))).toBe(true)
+
+    const clamped = sampler.clampToBounds(99999, -99999, 10)
+    expect(clamped.x).toBe(meta.maxX - 10)
+    expect(clamped.z).toBe(meta.minZ + 10)
+    expect(sampler.inBounds(clamped.x, clamped.z)).toBe(true)
+
+    const clampedNan = sampler.clampToBounds(NaN, Infinity, 5)
+    expect(sampler.inBounds(clampedNan.x, clampedNan.z)).toBe(true)
+  })
+
+  it('builds a dual-LOD terrain THREE.Group for high and low quality', () => {
+    const largeMeta: TerrainMeta = {
+      width: 65,
+      height: 65,
+      minX: -3000,
+      maxX: 3000,
+      minZ: -3000,
+      maxZ: 3000,
+      minElev: 650,
+      maxElev: 1200,
+      campusOriginElev: 720,
+    }
+    const grid = makeSlopedGrid(largeMeta.width, largeMeta.height, largeMeta, (x, z) => {
+      const mountain = Math.max(0, (-x - 800) / 2200)
+      return 720 + 400 * mountain * mountain + 60 * Math.sin(z * 0.002)
+    })
+    const sampler = createTerrainSampler(grid, largeMeta, [], [])
+
+    const highGroup = buildTerrainGroup(sampler, 'high')
+    const lowGroup = buildTerrainGroup(sampler, 'low')
+
+    expect(highGroup).toBeInstanceOf(THREE.Group)
+    const highMeshes = highGroup.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    const lowMeshes = lowGroup.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    expect(highMeshes.length).toBeGreaterThanOrEqual(2)
+    expect(lowMeshes.length).toBeGreaterThanOrEqual(2)
+
+    const countTris = (meshes: THREE.Mesh[]) =>
+      meshes.reduce((sum, mesh) => {
+        const index = mesh.geometry.getIndex()
+        const pos = mesh.geometry.getAttribute('position')
+        return sum + (index ? index.count / 3 : pos.count / 3)
+      }, 0)
+
+    expect(countTris(highMeshes)).toBeGreaterThan(countTris(lowMeshes))
+    for (const mesh of highMeshes) {
+      expect(mesh.geometry.getAttribute('color')).toBeDefined()
+      expect(mesh.geometry.getAttribute('normal')).toBeDefined()
+    }
+  })
+
+  it('decodes real data/terrain.png and data/terrain-meta.json within Dujiangyan/Qingcheng elevation range', async () => {
+    const root = process.cwd()
+    const pngBuf = await readFile(path.join(root, 'data/terrain.png'))
+    const metaRaw = await readFile(path.join(root, 'data/terrain-meta.json'), 'utf8')
+    const editsRaw = await readFile(path.join(root, 'data/terrain-edits.json'), 'utf8')
+
+    // 控制包体体积 < 200 KB
+    expect(pngBuf.byteLength).toBeLessThan(200 * 1024)
+
+    const metaData = JSON.parse(metaRaw) as TerrainMeta
+    const editsData = JSON.parse(editsRaw) as TerrainEdit[]
+    const arrayBuffer = pngBuf.buffer.slice(pngBuf.byteOffset, pngBuf.byteOffset + pngBuf.byteLength)
+    const heightGrid = await decodeTerrainPng(arrayBuffer)
+
+    expect(heightGrid).toBeInstanceOf(Uint16Array)
+    expect(heightGrid.length).toBe(metaData.width * metaData.height)
+
+    // 成都东软学院（都江堰青城山麓）海拔合理区间：600 m ~ 950 m
+    expect(metaData.campusOriginElev).toBeGreaterThanOrEqual(600)
+    expect(metaData.campusOriginElev).toBeLessThanOrEqual(950)
+    expect(metaData.maxElev).toBeGreaterThan(metaData.minElev)
+
+    // 覆盖校园 ±700 m 与远景青城山 ±3000 m
+    expect(metaData.minX).toBeLessThanOrEqual(-3000)
+    expect(metaData.maxX).toBeGreaterThanOrEqual(3000)
+    expect(metaData.minZ).toBeLessThanOrEqual(-3000)
+    expect(metaData.maxZ).toBeGreaterThanOrEqual(3000)
+
+    const sampler = createTerrainSampler(heightGrid, metaData, editsData, [])
+    const originLocalY = sampler.heightAt(0, 0)
+    expect(Number.isFinite(originLocalY)).toBe(true)
+    expect(Math.abs(originLocalY)).toBeLessThan(1.5)
+
+    // 远景青城山方向应显著高于校园中心
+    expect(metaData.maxElev - metaData.campusOriginElev).toBeGreaterThan(50)
+  })
+})
