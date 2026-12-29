@@ -193,13 +193,23 @@ function createCamphorCrownGeometry(quality: 'high' | 'low'): THREE.BufferGeomet
     const lobe = lobes[i]
     const g = new THREE.IcosahedronGeometry(1, detail)
     const pos = g.getAttribute('position')
+    // IcosahedronGeometry 为非索引网格，按量化原始坐标缓存抖动系数以保证共点三角面严格闭合
+    const jitterByCorner = new Map<string, number>()
     for (let v = 0; v < pos.count; v++) {
-      const jitter = 0.92 + rng() * 0.16
+      const vx = pos.getX(v)
+      const vy = pos.getY(v)
+      const vz = pos.getZ(v)
+      const key = `${Math.round(vx * 1e4)},${Math.round(vy * 1e4)},${Math.round(vz * 1e4)}`
+      let jitter = jitterByCorner.get(key)
+      if (jitter === undefined) {
+        jitter = 0.92 + rng() * 0.16
+        jitterByCorner.set(key, jitter)
+      }
       pos.setXYZ(
         v,
-        pos.getX(v) * lobe.rx * jitter + lobe.x,
-        pos.getY(v) * lobe.ry * jitter + lobe.y,
-        pos.getZ(v) * lobe.rz * jitter + lobe.z,
+        vx * lobe.rx * jitter + lobe.x,
+        vy * lobe.ry * jitter + lobe.y,
+        vz * lobe.rz * jitter + lobe.z,
       )
     }
     g.computeVertexNormals()
@@ -292,10 +302,10 @@ function isPlacementSafe(
 
   for (let i = 0; i < data.plazas.length; i++) {
     const plaza = data.plazas[i]
-    if (pointInPolygon(x, z, plaza.ring)) {
-      return false
-    }
-    if (plaza.id === 'plaza-track' && minDistToPolygonEdge(x, z, plaza.ring) < PLAZA_CLEARANCE_M) {
+    if (
+      pointInPolygon(x, z, plaza.ring) ||
+      minDistToPolygonEdge(x, z, plaza.ring) < PLAZA_CLEARANCE_M
+    ) {
       return false
     }
   }

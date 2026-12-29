@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as THREE from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { buildCampus } from '../src/builders/campus'
 import { buildCampusFoliage } from '../src/builders/foliage'
 import { parseCampusGeoJSON } from '../src/core/campus-schema'
@@ -179,7 +179,14 @@ describe('buildCampusFoliage', () => {
         ).toBeGreaterThanOrEqual(1.0)
       }
 
-      // 严禁落入田径场与足球场草坪
+      // 严禁落入任何广场（并保留 >= 0.8 m 外缘净距）以及足球场草坪
+      for (const p of data.plazas) {
+        expect(pointInPolygon(x, z, p.ring), `树 #${i} 落入广场 ${p.id}`).toBe(false)
+        expect(
+          minDistToPolygonEdge(x, z, p.ring),
+          `树 #${i} 距离广场 ${p.id} 过近`,
+        ).toBeGreaterThanOrEqual(0.8)
+      }
       expect(pointInPolygon(x, z, infield!.ring), `树 #${i} 落入足球场草坪`).toBe(false)
       expect(pointInPolygon(x, z, trackPlaza!.ring), `树 #${i} 落入田径运动场`).toBe(false)
 
@@ -211,7 +218,52 @@ describe('buildCampusFoliage', () => {
     const lowBanks = builtLow.groundGroup.children.find((c) => c.name === 'ground-water-banks')
     expect(lowBanks).toBeUndefined()
 
-    expect(() => built.dispose()).not.toThrow()
+    const instancedCount = built.foliageGroup.children.filter(
+      (c) => c instanceof THREE.InstancedMesh,
+    ).length
+    expect(instancedCount).toBe(4)
+
+    const instancedDisposeSpy = vi.spyOn(THREE.InstancedMesh.prototype, 'dispose')
+    try {
+      expect(() => built.dispose()).not.toThrow()
+      expect(instancedDisposeSpy).toHaveBeenCalledTimes(instancedCount)
+      // 幂等再次调用不应重复释放
+      expect(() => built.dispose()).not.toThrow()
+      expect(instancedDisposeSpy).toHaveBeenCalledTimes(instancedCount)
+    } finally {
+      instancedDisposeSpy.mockRestore()
+    }
     expect(() => builtLow.dispose()).not.toThrow()
+  })
+
+  it('keeps camphor crown lobes watertight without cracked edges on non-indexed icosahedra', async () => {
+    const { data, terrain } = await loadRealCampus()
+    const collision = new CollisionWorld(16)
+    const result = buildCampusFoliage({ data, terrain, collision, quality: 'high' })
+    const camphorCrown = result.group.children.find(
+      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && c.name === 'foliage-camphor-crown',
+    )
+    expect(camphorCrown).toBeDefined()
+
+    const pos = camphorCrown!.geometry.getAttribute('position')
+    expect(pos.count % 3).toBe(0)
+    const keyOf = (idx: number) =>
+      `${Math.round(pos.getX(idx) * 1e4)},${Math.round(pos.getY(idx) * 1e4)},${Math.round(pos.getZ(idx) * 1e4)}`
+    const directedEdges = new Map<string, number>()
+    for (let i = 0; i < pos.count; i += 3) {
+      const k = [keyOf(i), keyOf(i + 1), keyOf(i + 2)]
+      for (let e = 0; e < 3; e++) {
+        const edge = `${k[e]}->${k[(e + 1) % 3]}`
+        directedEdges.set(edge, (directedEdges.get(edge) ?? 0) + 1)
+      }
+    }
+
+    let unmatchedEdges = 0
+    for (const [edge, count] of directedEdges.entries()) {
+      const [a, b] = edge.split('->')
+      const revCount = directedEdges.get(`${b}->${a}`) ?? 0
+      if (revCount !== count) unmatchedEdges++
+    }
+    expect(unmatchedEdges).toBe(0)
   })
 })

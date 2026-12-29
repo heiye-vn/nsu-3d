@@ -212,6 +212,9 @@ export function buildCampus(opts: {
 
     root.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return
+      if (obj instanceof THREE.InstancedMesh) {
+        obj.dispose()
+      }
       geometries.add(obj.geometry)
       if (Array.isArray(obj.material)) {
         for (let i = 0; i < obj.material.length; i++) {

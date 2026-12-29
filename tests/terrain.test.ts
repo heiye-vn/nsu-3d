@@ -2,7 +2,9 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
+import { buildGround } from '../src/builders/ground'
 import { parseCampusGeoJSON } from '../src/core/campus-schema'
+import { CollisionWorld } from '../src/core/collision'
 import type { Point2D } from '../src/core/geo'
 import {
   buildTerrainGroup,
@@ -488,6 +490,64 @@ describe('terrain sampler', () => {
       expect(spread, `${waterId} 湖盆波幅应 < 0.15 m（实际 ${spread.toFixed(4)} m）`).toBeLessThan(0.15)
       // 湖面应低于湖心观景平台，保证观景平台与连廊干燥不淹水
       expect(maxY, `${waterId} 湖面应低于 plaza-lake-promenade`).toBeLessThan(promY - 0.15)
+
+      // 湖岸外扩过渡带（覆盖 blendMeters 至邻近广场/道路）相邻 1 m 采样平滑无陡坎突跳
+      let area = 0
+      for (let i = 0; i < water!.ring.length; i++) {
+        const a = water!.ring[i]
+        const b = water!.ring[(i + 1) % water!.ring.length]
+        area += a.x * b.z - b.x * a.z
+      }
+      const outSign = area < 0 ? 1 : -1
+      let maxShoreStep = 0
+      for (let i = 0; i < water!.ring.length; i++) {
+        const a = water!.ring[i]
+        const b = water!.ring[(i + 1) % water!.ring.length]
+        const dx = b.x - a.x
+        const dz = b.z - a.z
+        const len = Math.hypot(dx, dz) || 1
+        const nx = (-dz * outSign) / len
+        const nz = (dx * outSign) / len
+        const mx = (a.x + b.x) * 0.5
+        const mz = (a.z + b.z) * 0.5
+        let prevY = sampler.heightAt(mx, mz)
+        for (let step = 1; step <= 12; step++) {
+          const y = sampler.heightAt(mx + nx * step, mz + nz * step)
+          maxShoreStep = Math.max(maxShoreStep, Math.abs(y - prevY))
+          prevY = y
+        }
+      }
+      expect(
+        maxShoreStep,
+        `${waterId} 湖岸过渡带 1 m 最大步进高差过大 (${maxShoreStep.toFixed(4)} m)`,
+      ).toBeLessThan(0.6)
     }
+
+    // 验证实际构建的 ground-waters 网格两处湖面顶点各自保持近似水平（波幅 < 0.15 m）
+    const ground = buildGround({
+      data: campus,
+      terrain: sampler,
+      collision: new CollisionWorld(16),
+      quality: 'high',
+    })
+    const waterMesh = ground.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'ground-waters',
+    )
+    expect(waterMesh).toBeDefined()
+    const pos = waterMesh!.geometry.getAttribute('position')
+    const northYs: number[] = []
+    const southYs: number[] = []
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i)
+      const z = pos.getZ(i)
+      if (z < 0) northYs.push(y)
+      else southYs.push(y)
+    }
+    expect(northYs.length).toBeGreaterThan(0)
+    expect(southYs.length).toBeGreaterThan(0)
+    expect(Math.max(...northYs) - Math.min(...northYs)).toBeLessThan(0.15)
+    expect(Math.max(...southYs) - Math.min(...southYs)).toBeLessThan(0.15)
+    expect(Math.max(...northYs)).toBeLessThan(promY)
+    expect(Math.max(...southYs)).toBeLessThan(promY)
   })
 })
