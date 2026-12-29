@@ -51,6 +51,11 @@ export interface LandmarkAnchor {
   tier: 'hero' | 'medium'
   center: Point2D
   landingPoint: Point2D
+  /**
+   * 落地朝向角（弧度）：0 rad 朝正北（-Z），俯视顺时针为正。
+   * 水平前向单位向量为 (Math.sin(landingYaw), -Math.cos(landingYaw))。
+   * 与 Three.js 右手系 camera.rotation.y（逆时针为正）符号相反，需设为 camera.rotation.y = -landingYaw。
+   */
   landingYaw: number
 }
 
@@ -227,6 +232,35 @@ function extractOrigin(root: Record<string, unknown>, errors: string[]): { lat: 
   return { lat, lon }
 }
 
+/**
+ * 将闭合经纬度环投影为米制开放顶点环，并移除连续重复顶点（距离 <= 1e-6 m），
+ * 确保校验与解析阶段处理一致，避免零长边流入下游 earcut 或法线计算。
+ */
+function extractDedupedOpenRing(
+  coords: [number, number][],
+  origin: { lat: number; lon: number },
+): Point2D[] {
+  const openRing = coords
+    .slice(0, -1)
+    .map(([lon, lat]) => projectLonLat(lon, lat, origin))
+
+  const deduped: Point2D[] = []
+  for (const pt of openRing) {
+    const prev = deduped[deduped.length - 1]
+    if (!prev || Math.hypot(pt.x - prev.x, pt.z - prev.z) > 1e-6) {
+      deduped.push(pt)
+    }
+  }
+  if (deduped.length > 1) {
+    const first = deduped[0]
+    const last = deduped[deduped.length - 1]
+    if (Math.hypot(first.x - last.x, first.z - last.z) <= 1e-6) {
+      deduped.pop()
+    }
+  }
+  return deduped
+}
+
 function validatePolygonRing(
   rawRing: unknown,
   origin: { lat: number; lon: number },
@@ -248,25 +282,7 @@ function validatePolygonRing(
     errors.push(`${label}: 多边形未闭合（首尾坐标不一致）`)
     return null
   }
-  const openRing = coords
-    .slice(0, -1)
-    .map(([lon, lat]) => projectLonLat(lon, lat, origin))
-
-  // 移除连续重复顶点后再做自交检查，避免退化边误判或漏判
-  const deduped: Point2D[] = []
-  for (const pt of openRing) {
-    const prev = deduped[deduped.length - 1]
-    if (!prev || Math.hypot(pt.x - prev.x, pt.z - prev.z) > 1e-6) {
-      deduped.push(pt)
-    }
-  }
-  if (deduped.length > 1) {
-    const first = deduped[0]
-    const last = deduped[deduped.length - 1]
-    if (Math.hypot(first.x - last.x, first.z - last.z) <= 1e-6) {
-      deduped.pop()
-    }
-  }
+  const deduped = extractDedupedOpenRing(coords, origin)
   if (deduped.length < 3) {
     errors.push(`${label}: 多边形有效顶点不足 3 个`)
     return null
@@ -437,7 +453,7 @@ export function parseCampusGeoJSON(geojson: unknown): CampusData {
 
     if (kind === 'building' || kind === 'water' || kind === 'plaza' || kind === 'green') {
       const rings = geom.coordinates as [number, number][][]
-      const openRing = rings[0].slice(0, -1).map(([lon, lat]) => projectLonLat(lon, lat, origin))
+      const openRing = extractDedupedOpenRing(rings[0], origin)
       const center = computePolygonCenter(openRing)
       const poly: PolygonFeature = { id, name, ring: openRing, center }
 

@@ -191,6 +191,39 @@ describe('validateCampusGeoJSON', () => {
     expect(data.landmarks).toHaveLength(1)
     expect(data.landmarks[0].landingPoint.x).toBeCloseTo(0, 6)
   })
+
+  it('deduplicates consecutive duplicate polygon vertices consistently across validate and parse', () => {
+    const fc = makeBaseCollection([
+      makeBuildingFeature({
+        properties: { id: 'b-dedup' },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [103.5945, 30.891],
+              [103.5945, 30.891],
+              [103.5948, 30.891],
+              [103.5948, 30.8913],
+              [103.5948, 30.8913],
+              [103.5945, 30.8913],
+              [103.5945, 30.891],
+              [103.5945, 30.891],
+            ],
+          ],
+        },
+      }),
+    ])
+    const validation = validateCampusGeoJSON(fc)
+    expect(validation.ok).toBe(true)
+    const data = parseCampusGeoJSON(fc)
+    const ring = data.buildings[0].ring
+    expect(ring).toHaveLength(4)
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i]
+      const b = ring[(i + 1) % ring.length]
+      expect(distanceMeters(a, b)).toBeGreaterThan(1e-6)
+    }
+  })
 })
 
 describe('data/campus.geojson', () => {

@@ -93,7 +93,7 @@ function uvRectRing(uMin, vMin, uMax, vMax) {
 function yawFromUV(u1, v1, u2, v2) {
   const a = uvToXZ(u1, v1)
   const b = uvToXZ(u2, v2)
-  // 约定 0 rad 朝正北 (-Z)，顺时针为正
+  // 约定 0 rad 朝正北 (-Z)，俯视顺时针为正（方向向量 (sin, -cos)，对应 camera.rotation.y = -landingYaw）
   return Number(Math.atan2(b.x - a.x, -(b.z - a.z)).toFixed(4))
 }
 
