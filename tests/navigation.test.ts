@@ -358,6 +358,71 @@ describe('Navigator', () => {
     nav.setInput({ forward: Number.NaN, right: 2, sprint: false })
     expectPoseFinite(nav.pose)
   })
+
+  it('keeps valid non-degenerate aerial state when cancelling a flight started from walk mode before first tick', () => {
+    const terrain = createMockTerrain({
+      heightFn: (x, z) => 2 + 0.01 * x + 0.01 * z,
+    })
+    const onChange = vi.fn()
+    const cases: Array<{
+      label: string
+      trigger: (nav: Navigator) => void
+      cancel: (nav: Navigator) => void
+    }> = [
+      {
+        label: 'flyToLandmark + rotate',
+        trigger: (nav) => {
+          expect(nav.flyToLandmark('library', false, false)).toBe(true)
+        },
+        cancel: (nav) => nav.rotate(0.2, 0),
+      },
+      {
+        label: 'flyToPoint + zoom',
+        trigger: (nav) => nav.flyToPoint(50, -30, false),
+        cancel: (nav) => nav.zoom(5),
+      },
+      {
+        label: 'flyToPoint + pan',
+        trigger: (nav) => nav.flyToPoint(50, -30, false),
+        cancel: (nav) => nav.pan(4, -3),
+      },
+      {
+        label: 'flyToLandmark + setInput',
+        trigger: (nav) => {
+          expect(nav.flyToLandmark('library', false, false)).toBe(true)
+        },
+        cancel: (nav) => nav.setInput({ forward: 1, right: 0, sprint: false }),
+      },
+    ]
+
+    for (const testCase of cases) {
+      onChange.mockClear()
+      const { nav, camera } = createNav({ terrain, onChange })
+      nav.setMode('walk', { x: 10, z: 20, yaw: 0.3 })
+      nav.setInput({ forward: 1, right: 0, sprint: true })
+      onChange.mockClear()
+
+      testCase.trigger(nav)
+      // 未 tick() 即取消飞行
+      expect(onChange).toHaveBeenCalled()
+      testCase.cancel(nav)
+      nav.tick(0.5)
+
+      const pose = nav.pose
+      expect(pose.mode).toBe('aerial')
+      expectPoseFinite(pose)
+      expect(pose.radius).toBeGreaterThanOrEqual(18)
+      expect(pose.pitch).toBeLessThanOrEqual(-0.15)
+      expect(pose.pitch).toBeGreaterThanOrEqual(-1.42)
+      expect(pose.y).toBeCloseTo(terrain.heightAt(pose.x, pose.z), 5)
+
+      expect(Number.isFinite(camera.position.x)).toBe(true)
+      expect(Number.isFinite(camera.position.y)).toBe(true)
+      expect(Number.isFinite(camera.position.z)).toBe(true)
+      const horizDist = Math.hypot(camera.position.x - pose.x, camera.position.z - pose.z)
+      expect(horizDist).toBeGreaterThan(1)
+    }
+  })
 })
 
 type EventHandler = (ev: any) => void

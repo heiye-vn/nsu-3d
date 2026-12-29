@@ -214,19 +214,29 @@ export class Navigator {
     const target = this.clampPoint(toX, toZ)
     const fromX = this._pose.x
     const fromZ = this._pose.z
-    const fromYaw = this._pose.yaw
-    const fromPitch =
-      this._mode === 'walk'
-        ? clamp(this._pose.pitch, AERIAL_MIN_PITCH, AERIAL_MAX_PITCH)
-        : this._pose.pitch
-    const fromRadius =
-      this._mode === 'walk' ? WALK_FLIGHT_START_RADIUS : this._pose.radius
+    const fromYaw = wrapAngle(this._pose.yaw)
+    const wasWalk = this._mode === 'walk'
+    const fromPitch = clamp(this._pose.pitch, AERIAL_MIN_PITCH, AERIAL_MAX_PITCH)
+    const fromRadius = wasWalk
+      ? WALK_FLIGHT_START_RADIUS
+      : clamp(this._pose.radius, AERIAL_MIN_RADIUS, this.aerialMaxRadius)
 
     const dist = Math.hypot(target.x - fromX, target.z - fromZ)
     const duration = clamp(0.6 + dist / 400, 0.6, 1.4)
 
     this._mode = 'aerial'
-    this._pose.mode = 'aerial'
+    this._input.forward = 0
+    this._input.right = 0
+    this._input.sprint = false
+    this._pose = {
+      mode: 'aerial',
+      x: fromX,
+      y: this.safeHeight(fromX, fromZ),
+      z: fromZ,
+      yaw: fromYaw,
+      pitch: fromPitch,
+      radius: fromRadius,
+    }
     this._flight = {
       fromX,
       fromZ,
@@ -242,6 +252,8 @@ export class Navigator {
       duration,
       walkOnArrive,
     }
+    this.syncCamera()
+    this.emitChange()
   }
 
   setMode(mode: NavMode, landAt?: { x: number; z: number; yaw?: number }): void {
