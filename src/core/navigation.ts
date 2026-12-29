@@ -1,4 +1,5 @@
 import type * as THREE from 'three'
+import type { Viewpoint } from '../landmarks/types.ts'
 import type { LandmarkAnchor } from './campus-schema.ts'
 import type { CollisionWorld } from './collision.ts'
 import type { TerrainSampler } from './terrain.ts'
@@ -63,6 +64,7 @@ interface ActiveFlight {
   elapsed: number
   duration: number
   walkOnArrive: boolean
+  walkArrivePitch: number
 }
 
 function clamp(value: number, lo: number, hi: number): number {
@@ -93,7 +95,7 @@ function normalizeZero(value: number): number {
 export class Navigator {
   private readonly camera: THREE.PerspectiveCamera
   private readonly terrain: TerrainSampler
-  private readonly collision: CollisionWorld
+  private collision: CollisionWorld
   private readonly landmarkMap: Map<string, LandmarkAnchor>
   private readonly onChange?: (pose: NavPose) => void
   private readonly defaultRadius: number
@@ -133,6 +135,11 @@ export class Navigator {
 
   get pose(): NavPose {
     return { ...this._pose }
+  }
+
+  /** 热切换碰撞世界（画质重建场景后复用同一 Navigator 实例）。 */
+  setCollision(collision: CollisionWorld): void {
+    this.collision = collision
   }
 
   private safeHeight(x: number, z: number): number {
@@ -210,6 +217,7 @@ export class Navigator {
     toPitch: number,
     toRadius: number,
     walkOnArrive: boolean,
+    walkArrivePitch = 0,
   ): void {
     const target = this.clampPoint(toX, toZ)
     const fromX = this._pose.x
@@ -251,6 +259,7 @@ export class Navigator {
       elapsed: 0,
       duration,
       walkOnArrive,
+      walkArrivePitch: clamp(walkArrivePitch, WALK_MIN_PITCH, WALK_MAX_PITCH),
     }
     this.syncCamera()
     this.emitChange()
@@ -363,6 +372,82 @@ export class Navigator {
     this.startFlight(x, z, this._pose.yaw, approachPitch, approachRadius, walkOnArrive)
   }
 
+  /**
+   * 飞往指定地标机位（支持 aerial 与 walk 双模式，校验坐标有限并确保相机高度不穿地）。
+   */
+  flyToViewpoint(vp: Viewpoint, instant = false): void {
+    if (
+      !vp ||
+      !vp.target ||
+      !Number.isFinite(vp.target.x) ||
+      !Number.isFinite(vp.target.z) ||
+      !Number.isFinite(vp.yaw) ||
+      !Number.isFinite(vp.pitch) ||
+      (vp.mode === 'aerial' && !Number.isFinite(vp.radius))
+    ) {
+      return
+    }
+
+    const target = this.clampPoint(vp.target.x, vp.target.z)
+    const targetYaw = wrapAngle(vp.yaw)
+
+    if (vp.mode === 'walk') {
+      const targetPitch = clamp(vp.pitch, WALK_MIN_PITCH, WALK_MAX_PITCH)
+      if (instant) {
+        this._flight = null
+        this._mode = 'walk'
+        this._input.forward = 0
+        this._input.right = 0
+        this._input.sprint = false
+        this._pose = {
+          mode: 'walk',
+          x: target.x,
+          y: this.safeHeight(target.x, target.z) + EYE_HEIGHT,
+          z: target.z,
+          yaw: targetYaw,
+          pitch: targetPitch,
+          radius: 0,
+        }
+        this.syncCamera()
+        this.emitChange()
+        return
+      }
+
+      const approachRadius = clamp(
+        Number.isFinite(vp.radius) && vp.radius > 0 ? vp.radius : 36,
+        AERIAL_MIN_RADIUS,
+        Math.min(48, this.aerialMaxRadius),
+      )
+      this.startFlight(target.x, target.z, targetYaw, -0.48, approachRadius, true, targetPitch)
+      return
+    }
+
+    const targetPitch = clamp(vp.pitch, AERIAL_MIN_PITCH, AERIAL_MAX_PITCH)
+    const targetRadius = clamp(vp.radius, AERIAL_MIN_RADIUS, this.aerialMaxRadius)
+
+    if (instant) {
+      this._flight = null
+      this._mode = 'aerial'
+      this._input.forward = 0
+      this._input.right = 0
+      this._input.sprint = false
+      this._pose = {
+        mode: 'aerial',
+        x: target.x,
+        y: this.safeHeight(target.x, target.z),
+        z: target.z,
+        yaw: targetYaw,
+        pitch: targetPitch,
+        radius: targetRadius,
+      }
+      this.syncCamera()
+      this.emitChange()
+      return
+    }
+
+    this.startFlight(target.x, target.z, targetYaw, targetPitch, targetRadius, false)
+  }
+
   setInput(input: { forward: number; right: number; sprint: boolean }): void {
     const f = Number.isFinite(input.forward) ? clamp(input.forward, -1, 1) : 0
     const r = Number.isFinite(input.right) ? clamp(input.right, -1, 1) : 0
@@ -426,7 +511,18 @@ export class Navigator {
       if (rawT >= 1) {
         this._flight = null
         if (flight.walkOnArrive) {
-          this.setMode('walk', { x: flight.toX, z: flight.toZ, yaw: flight.toYaw })
+          this._mode = 'walk'
+          this._pose = {
+            mode: 'walk',
+            x: flight.toX,
+            y: this.safeHeight(flight.toX, flight.toZ) + EYE_HEIGHT,
+            z: flight.toZ,
+            yaw: flight.toYaw,
+            pitch: flight.walkArrivePitch,
+            radius: 0,
+          }
+          this.syncCamera()
+          this.emitChange()
         } else {
           this._input.forward = 0
           this._input.right = 0

@@ -4,6 +4,7 @@ import {
   Landmark,
   Layers,
   Map as MapIcon,
+  MapPin,
   RotateCcw,
   Satellite,
   Sparkles,
@@ -13,7 +14,7 @@ import {
 } from 'lucide'
 import type { BuiltCampus } from '../builders/campus.ts'
 import type { RenderBudget, QualityTier } from '../core/budget.ts'
-import type { LandmarkAnchor } from '../core/campus-schema.ts'
+import type { LandmarkAnchor, LandmarkId } from '../core/campus-schema.ts'
 import type { DevOverlay } from '../core/dev-overlay.ts'
 import type { NavMode, Navigator } from '../core/navigation.ts'
 import type { mountMinimap } from './minimap.ts'
@@ -25,6 +26,14 @@ export interface HudOptions {
   devOverlay: DevOverlay | null
   minimap: ReturnType<typeof mountMinimap>
   landmarks: LandmarkAnchor[]
+  initialPinsVisible?: boolean
+  onTogglePins?: () => void
+  onSelectLandmark?: (id: LandmarkId) => void
+  onWalkLandmark?: (id: LandmarkId) => void
+  onResetView?: () => void
+  onQualityChange?: (quality: QualityTier) => void
+  onDrawerOpenChange?: (open: boolean) => void
+  onSetAuditMode?: (enabled: boolean) => void
 }
 
 function makeIcon(iconNode: Parameters<typeof createElement>[0]): SVGElement {
@@ -139,9 +148,29 @@ export function mountHud(opts: HudOptions): void {
     const next: QualityTier = budget.quality === 'high' ? 'low' : 'high'
     budget.setQuality(next)
     syncQualityUi(budget.quality)
+    opts.onQualityChange?.(budget.quality)
   })
 
-  // 3. 地图搜楼（M）
+  // 3. 地标图钉开关（L）
+  const pinsCtrl = createToolbarButton({
+    label: '地标图钉',
+    shortcut: 'L',
+    title: '显示或隐藏 3D 地标图钉 (L)',
+    icon: MapPin,
+  })
+  const syncPinsUi = (enabled: boolean): void => {
+    pinsCtrl.button.classList.toggle('is-active', enabled)
+    pinsCtrl.button.setAttribute('aria-pressed', enabled ? 'true' : 'false')
+  }
+  syncPinsUi(opts.initialPinsVisible ?? true)
+  pinsCtrl.button.addEventListener('click', () => {
+    opts.onTogglePins?.()
+  })
+  window.addEventListener('nsu:pins-change', (ev) => {
+    syncPinsUi(Boolean((ev as CustomEvent<boolean>).detail))
+  })
+
+  // 4. 地图搜楼（M）
   const mapCtrl = createToolbarButton({
     label: '地图搜楼',
     shortcut: 'M',
@@ -160,11 +189,15 @@ export function mountHud(opts: HudOptions): void {
     icon: RotateCcw,
   })
   resetCtrl.button.addEventListener('click', () => {
-    navigator.applyUrlParams('')
+    if (opts.onResetView) {
+      opts.onResetView()
+    } else {
+      navigator.applyUrlParams('')
+    }
     syncModeUi(navigator.mode)
   })
 
-  // 5. 地标快捷抽屉
+  // 6. 地标快捷抽屉
   const drawerCtrl = createToolbarButton({
     label: '地标',
     title: '打开校园地标快捷导航',
@@ -174,6 +207,7 @@ export function mountHud(opts: HudOptions): void {
   toolbar.append(
     modeCtrl.button,
     qualityCtrl.button,
+    pinsCtrl.button,
     mapCtrl.button,
     resetCtrl.button,
     drawerCtrl.button,
@@ -205,12 +239,16 @@ export function mountHud(opts: HudOptions): void {
   drawerList.className = 'landmark-drawer__list'
 
   const setDrawerOpen = (open: boolean): void => {
+    const wasOpen = !drawer.hidden
     if (open) {
       minimap.close()
     }
     drawer.hidden = !open
     drawerCtrl.button.classList.toggle('is-active', open)
     drawerCtrl.button.setAttribute('aria-expanded', open ? 'true' : 'false')
+    if (wasOpen !== open) {
+      opts.onDrawerOpenChange?.(open)
+    }
   }
   setDrawerOpen(false)
 
@@ -242,7 +280,14 @@ export function mountHud(opts: HudOptions): void {
 
     flyBtn.append(dot, textWrap)
     flyBtn.addEventListener('click', (ev) => {
-      navigator.flyToLandmark(lm.id, ev.shiftKey)
+      if (ev.shiftKey) {
+        if (opts.onWalkLandmark) opts.onWalkLandmark(lm.id)
+        else navigator.flyToLandmark(lm.id, true)
+      } else if (opts.onSelectLandmark) {
+        opts.onSelectLandmark(lm.id)
+      } else {
+        navigator.flyToLandmark(lm.id, false)
+      }
       setDrawerOpen(false)
     })
 
@@ -253,7 +298,8 @@ export function mountHud(opts: HudOptions): void {
     walkBtn.setAttribute('aria-label', `步行前往 ${lm.name}`)
     walkBtn.appendChild(makeIcon(Footprints))
     walkBtn.addEventListener('click', () => {
-      navigator.flyToLandmark(lm.id, true)
+      if (opts.onWalkLandmark) opts.onWalkLandmark(lm.id)
+      else navigator.flyToLandmark(lm.id, true)
       setDrawerOpen(false)
     })
 
@@ -300,7 +346,11 @@ export function mountHud(opts: HudOptions): void {
     auditBtn.button.classList.add('hud-btn--compact')
     auditBtn.button.addEventListener('click', () => {
       auditEnabled = !auditEnabled
-      campus.setAuditMode(auditEnabled)
+      if (opts.onSetAuditMode) {
+        opts.onSetAuditMode(auditEnabled)
+      } else {
+        campus.setAuditMode(auditEnabled)
+      }
       auditBtn.button.classList.toggle('is-active', auditEnabled)
       auditBtn.button.setAttribute('aria-pressed', auditEnabled ? 'true' : 'false')
     })
