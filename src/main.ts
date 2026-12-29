@@ -22,7 +22,7 @@ import { createVirtualJoystick, type JoystickVector } from './ui/joystick.ts'
 import { mountMinimap } from './ui/minimap.ts'
 
 const ROTATE_SENS_RAD_PER_PX = 0.0055
-const PINCH_ZOOM_FACTOR = 0.35
+const PINCH_ZOOM_SCALE = 0.0035
 const WHEEL_ZOOM_SCALE = 0.0011
 const PAN_SCALE_PER_RADIUS = 0.0014
 
@@ -89,6 +89,23 @@ function computeShadowSpan(mode: NavMode, radius: number): number {
   return Math.min(900, Math.max(260, radius * 2.4))
 }
 
+function setContextLostBanner(visible: boolean): void {
+  let banner = document.querySelector<HTMLElement>('.context-lost-banner')
+  if (!visible) {
+    if (banner) banner.hidden = true
+    return
+  }
+  if (!banner) {
+    banner = document.createElement('div')
+    banner.className = 'context-lost-banner'
+    banner.setAttribute('role', 'status')
+    banner.setAttribute('aria-live', 'polite')
+    banner.textContent = '渲染上下文暂时丢失，正在尝试自动恢复…'
+    document.body.appendChild(banner)
+  }
+  banner.hidden = false
+}
+
 async function boot(): Promise<void> {
   const canvas = document.querySelector<HTMLCanvasElement>('#scene')
   if (!canvas) {
@@ -97,7 +114,10 @@ async function boot(): Promise<void> {
 
   let rig: ReturnType<typeof createSceneRig>
   try {
-    rig = createSceneRig(canvas, 'high')
+    rig = createSceneRig(canvas, 'high', {
+      onContextLost: () => setContextLostBanner(true),
+      onContextRestored: () => setContextLostBanner(false),
+    })
   } catch (error) {
     const msg = error instanceof Error ? error.message : '当前设备无法创建 WebGL2 渲染上下文。'
     showErrorFallback(msg)
@@ -139,14 +159,26 @@ async function boot(): Promise<void> {
 
   const devOverlay = import.meta.env.DEV ? createDevSatelliteOverlay(rig.scene, terrain) : null
 
-  // 仅收集地形与非水体地面用于双击落地射线检测，跳过建筑与水面
-  const groundRaycastTargets: THREE.Object3D[] = []
+  // 双击落地射线目标包含可步行地面、建筑与水面，仅首命中属于可步行地面时才触发步行
+  const walkableGroundSet = new Set<THREE.Object3D>()
+  const dblclickRaycastTargets: THREE.Object3D[] = []
   terrainGroup.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) groundRaycastTargets.push(obj)
+    if (obj instanceof THREE.Mesh) {
+      walkableGroundSet.add(obj)
+      dblclickRaycastTargets.push(obj)
+    }
   })
   campus.groundGroup.traverse((obj) => {
-    if (obj instanceof THREE.Mesh && obj.name !== 'ground-waters') {
-      groundRaycastTargets.push(obj)
+    if (obj instanceof THREE.Mesh) {
+      dblclickRaycastTargets.push(obj)
+      if (obj.name !== 'ground-waters') {
+        walkableGroundSet.add(obj)
+      }
+    }
+  })
+  campus.buildingsGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      dblclickRaycastTargets.push(obj)
     }
   })
 
@@ -221,6 +253,9 @@ async function boot(): Promise<void> {
     onSelectLandmark(id, walk) {
       navigator.flyToLandmark(id, Boolean(walk))
     },
+    onOpenChange(open) {
+      window.dispatchEvent(new CustomEvent<boolean>('nsu:minimap-open', { detail: open }))
+    },
   })
   minimapRef = minimap
 
@@ -257,6 +292,7 @@ async function boot(): Promise<void> {
       minimap.toggle()
       return
     }
+    if (minimap.isOpen()) return
     if (ev.code === 'KeyF' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
       ev.preventDefault()
       const next: NavMode = navigator.mode === 'walk' ? 'aerial' : 'walk'
@@ -337,7 +373,8 @@ async function boot(): Promise<void> {
       const dist = getPinchDistance()
       if (dist !== null && lastPinchDist !== null && navigator.mode === 'aerial') {
         const deltaDist = dist - lastPinchDist
-        navigator.zoom(-deltaDist * PINCH_ZOOM_FACTOR)
+        const pinchScale = Math.max(40, navigator.pose.radius) * PINCH_ZOOM_SCALE
+        navigator.zoom(-deltaDist * pinchScale)
       }
       lastPinchDist = dist
       return
@@ -399,10 +436,12 @@ async function boot(): Promise<void> {
     ndc.x = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
     ndc.y = -((ev.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
     raycaster.setFromCamera(ndc, rig.camera)
-    const hits = raycaster.intersectObjects(groundRaycastTargets, false)
+    const hits = raycaster.intersectObjects(dblclickRaycastTargets, false)
     if (hits.length === 0) return
 
-    const pt = hits[0].point
+    const hit = hits[0]
+    if (!walkableGroundSet.has(hit.object)) return
+    const pt = hit.point
     const feetY = terrain.heightAt(pt.x, pt.z)
     if (collision.isBlocked(pt.x, pt.z, PLAYER_RADIUS, feetY)) return
     navigator.flyToPoint(pt.x, pt.z, true)
@@ -431,10 +470,10 @@ async function boot(): Promise<void> {
     const dt = Math.min(0.1, Math.max(0, (nowMs - lastFrameMs) / 1000))
     lastFrameMs = nowMs
 
-    movingThisFrame = false
     navigator.tick(dt)
     syncShadow(false)
     rig.budget.recordFrame(nowMs, movingThisFrame || activePointers.size > 0)
+    movingThisFrame = false
     rig.renderer.render(rig.scene, rig.camera)
   }
   rafId = requestAnimationFrame(animate)

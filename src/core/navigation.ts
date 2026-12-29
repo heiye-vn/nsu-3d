@@ -428,6 +428,9 @@ export class Navigator {
         if (flight.walkOnArrive) {
           this.setMode('walk', { x: flight.toX, z: flight.toZ, yaw: flight.toYaw })
         } else {
+          this._input.forward = 0
+          this._input.right = 0
+          this._input.sprint = false
           this._pose = {
             mode: 'aerial',
             x: flight.toX,

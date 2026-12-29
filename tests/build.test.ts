@@ -91,10 +91,10 @@ describe('verifyBuildArtifacts', () => {
         join(dir, 'index.html'),
         [
           '<!doctype html><html><head>',
-          '<script type="module" data-src="/assets/ignored.js" src="/assets/app.js?v=1"></script>',
+          '<script type="module" data-src="./assets/ignored.js" src="./assets/app.js?v=1"></script>',
           '<script type="module" src="./assets/app.js"></script>',
           '<script src="https://example.com/ext.js"></script>',
-          '<link rel="modulepreload" href="/assets/three.js">',
+          '<link rel="modulepreload" href="./assets/three.js">',
           '<link href="./assets/style.css" rel="stylesheet">',
           '<link href="https://example.com/ext.css" rel="stylesheet">',
           '</head><body>ok</body></html>',
@@ -148,11 +148,38 @@ describe('verifyBuildArtifacts', () => {
       await writeFile(singlePath, VALID_SINGLE_HTML)
       await writeFile(
         join(dir, 'index.html'),
-        '<!doctype html><html><script type="module" src="/assets/app.js"></script></html>',
+        '<!doctype html><html><script type="module" src="./assets/app.js"></script></html>',
       )
       await expect(
         verifyBuildArtifacts({ distDir: dir, singleFilePath: singlePath }),
       ).rejects.toThrow(/在线构建资产.*refs\//)
+    })
+  })
+
+  it('rejects dist/index.html using root-absolute /assets/ paths', async () => {
+    await withTempBuildDir(async (dir) => {
+      const assetsDir = join(dir, 'assets')
+      await mkdir(assetsDir)
+      await writeFile(join(assetsDir, 'app.js'), 'console.log("ok")')
+      await writeFile(join(assetsDir, 'style.css'), 'body{}')
+      const singlePath = join(dir, 'ok.html')
+      await writeFile(singlePath, VALID_SINGLE_HTML)
+
+      await writeFile(
+        join(dir, 'index.html'),
+        '<!doctype html><html><script type="module" src="/assets/app.js"></script></html>',
+      )
+      await expect(
+        verifyBuildArtifacts({ distDir: dir, singleFilePath: singlePath }),
+      ).rejects.toThrow(/\/assets\//)
+
+      await writeFile(
+        join(dir, 'index.html'),
+        "<!doctype html><html><link rel='stylesheet' href='/assets/style.css'></html>",
+      )
+      await expect(
+        verifyBuildArtifacts({ distDir: dir, singleFilePath: singlePath }),
+      ).rejects.toThrow(/\/assets\//)
     })
   })
 
@@ -165,7 +192,7 @@ describe('verifyBuildArtifacts', () => {
       await writeFile(singlePath, VALID_SINGLE_HTML)
       await writeFile(
         join(dir, 'index.html'),
-        '<!doctype html><html><script type="module" src="/assets/bundle.js"></script></html>',
+        '<!doctype html><html><script type="module" src="./assets/bundle.js"></script></html>',
       )
       await expect(
         verifyBuildArtifacts({ distDir: dir, singleFilePath: singlePath }),

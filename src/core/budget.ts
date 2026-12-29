@@ -109,6 +109,8 @@ export class RenderBudget {
     this.width = sanitizeSize(width)
     this.height = sanitizeSize(height)
     this.dpr = sanitizeDpr(dpr)
+    this.slowStreak = 0
+    this.fastStreak = 0
 
     const ceiling = this.computeCeiling()
     const floor = Math.min(ceiling, MIN_PIXEL_RATIO)

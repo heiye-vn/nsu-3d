@@ -31,6 +31,7 @@ export function createVirtualJoystick(
   root.setAttribute('role', 'application')
   root.setAttribute('aria-label', '移动虚拟摇杆')
   root.hidden = true
+  root.setAttribute('aria-hidden', 'true')
   root.style.position = 'fixed'
   root.style.left = 'max(20px, env(safe-area-inset-left, 0px))'
   root.style.bottom = 'max(24px, env(safe-area-inset-bottom, 0px))'
@@ -152,11 +153,12 @@ export function createVirtualJoystick(
   return {
     setVisible(v: boolean): void {
       if (disposed) return
+      const wasVisible = !root.hidden
       const visible = Boolean(v)
       root.hidden = !visible
       root.setAttribute('aria-hidden', visible ? 'false' : 'true')
       root.style.display = visible ? 'flex' : 'none'
-      if (!visible) {
+      if (!visible && (wasVisible || activePointerId !== null)) {
         resetPointer(true)
       }
     },

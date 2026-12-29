@@ -147,9 +147,9 @@ input {
 }
 
 .hud-btn.is-active {
-  background: var(--accent-bg);
-  border-color: rgba(111, 209, 176, 0.56);
-  color: #dcfaee;
+  background: rgba(16, 48, 39, 0.88);
+  border-color: rgba(111, 209, 176, 0.78);
+  color: #e8fff6;
 }
 
 .hud-btn--compact {
@@ -609,6 +609,29 @@ input {
   text-align: center;
   font-size: 13px;
   color: var(--ink-muted);
+}
+
+/* WebGL 上下文丢失提示（非阻塞） */
+.context-lost-banner {
+  position: fixed;
+  top: max(64px, calc(env(safe-area-inset-top, 0px) + 56px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: #fff3d4;
+  background: rgba(54, 34, 14, 0.88);
+  border: 1px solid rgba(240, 190, 107, 0.65);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-glass);
+  pointer-events: none;
+}
+
+.context-lost-banner[hidden] {
+  display: none;
 }
 
 /* WebGL2 不可用或启动失败提示 */

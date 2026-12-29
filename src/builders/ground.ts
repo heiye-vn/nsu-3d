@@ -344,7 +344,7 @@ function isGreenInsidePlaza(green: PolygonFeature, plazas: PolygonFeature[]): bo
 }
 
 /**
- * 构建贴地地表层（绿地、广场、道路与水体），静态合批为 4 个 draw call 并向 collision 注册水域禁入区。
+ * 构建贴地地表层（绿地、广场、道路与水体），静态合批为 5 个 draw call 并向 collision 注册水域禁入区。
  */
 export function buildGround(opts: {
   data: CampusData

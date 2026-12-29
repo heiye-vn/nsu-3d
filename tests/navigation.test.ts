@@ -423,6 +423,27 @@ describe('Navigator', () => {
       expect(horizDist).toBeGreaterThan(1)
     }
   })
+
+  it('clears buffered movement input when an aerial flight arrives with walkOnArrive=false', () => {
+    const { nav } = createNav()
+    nav.flyToPoint(20, -15, false)
+    // 模拟飞行结束前存在残留输入（不经过 setInput 以免取消飞行），抵达俯瞰态时应清零
+    ;(nav as unknown as { _input: { forward: number; right: number; sprint: boolean } })._input = {
+      forward: 1,
+      right: 0,
+      sprint: true,
+    }
+    for (let i = 0; i < 30; i++) {
+      nav.tick(0.1)
+    }
+    expect(nav.pose.mode).toBe('aerial')
+    const xBefore = nav.pose.x
+    const zBefore = nav.pose.z
+    nav.setMode('walk')
+    nav.tick(0.1)
+    expect(nav.pose.x).toBeCloseTo(xBefore, 5)
+    expect(nav.pose.z).toBeCloseTo(zBefore, 5)
+  })
 })
 
 type EventHandler = (ev: any) => void
@@ -499,9 +520,15 @@ describe('createVirtualJoystick', () => {
 
       const root = container.children[0]
       expect(root.hidden).toBe(true)
+      expect(root.getAttribute('aria-hidden')).toBe('true')
+
+      // 初始隐藏态重复 setVisible(false) 不应触发多余的归零回调
+      joystick.setVisible(false)
+      expect(onMove).not.toHaveBeenCalled()
 
       joystick.setVisible(true)
       expect(root.hidden).toBe(false)
+      expect(root.getAttribute('aria-hidden')).toBe('false')
 
       // 中心按下（死区内）
       root.dispatch('pointerdown', { pointerId: 1, clientX: 56, clientY: 56, preventDefault: vi.fn() })

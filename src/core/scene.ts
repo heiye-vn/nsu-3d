@@ -11,6 +11,11 @@ export interface SceneRig {
   dispose(): void
 }
 
+export interface SceneRigCallbacks {
+  onContextLost?: () => void
+  onContextRestored?: () => void
+}
+
 const SKY_COLOR = 0xcde0f2
 const FOG_COLOR = 0xd5e4ef
 const FOG_DENSITY = 0.00075
@@ -60,7 +65,7 @@ function acquireWebGL2Context(
   } catch {
     gl = null
   }
-  if (!gl) {
+  if (!gl || gl.getContextAttributes() === null) {
     throw new Error(
       '当前浏览器不支持 WebGL2，无法渲染三维校园。请使用最新版 Chrome、Edge、Safari 或更新微信内置浏览器后重试。',
     )
@@ -75,6 +80,7 @@ function acquireWebGL2Context(
 export function createSceneRig(
   canvas: HTMLCanvasElement,
   initialQuality: QualityTier = 'high',
+  callbacks?: SceneRigCallbacks,
 ): SceneRig {
   const gl = acquireWebGL2Context(canvas, initialQuality === 'high')
 
@@ -196,7 +202,19 @@ export function createSceneRig(
     budget.resize(next.width, next.height, next.dpr)
   }
 
+  function handleContextLost(ev: Event): void {
+    ev.preventDefault()
+    callbacks?.onContextLost?.()
+  }
+
+  function handleContextRestored(): void {
+    renderer.shadowMap.needsUpdate = true
+    callbacks?.onContextRestored?.()
+  }
+
   window.addEventListener('resize', handleResize)
+  canvas.addEventListener('webglcontextlost', handleContextLost)
+  canvas.addEventListener('webglcontextrestored', handleContextRestored)
 
   let disposed = false
   function dispose(): void {
@@ -205,6 +223,8 @@ export function createSceneRig(
     }
     disposed = true
     window.removeEventListener('resize', handleResize)
+    canvas.removeEventListener('webglcontextlost', handleContextLost)
+    canvas.removeEventListener('webglcontextrestored', handleContextRestored)
     if (sun.shadow.map) {
       sun.shadow.map.dispose()
       sun.shadow.map = null

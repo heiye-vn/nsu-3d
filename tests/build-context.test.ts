@@ -244,4 +244,23 @@ describe('BuildContext', () => {
     expect(tri.getAttribute('position').count).toBe(3)
     tri.dispose()
   })
+
+  it('throws when addCollider is called after finish()', () => {
+    const world = new CollisionWorld(16)
+    const ctx = createBuildContext({ name: 'sealed-ctx', collision: world })
+    ctx.finish()
+    expect(() =>
+      ctx.addCollider({
+        kind: 'obb',
+        id: 'late-wall',
+        x: 0,
+        z: 0,
+        halfW: 1,
+        halfD: 1,
+        yaw: 0,
+        minY: 0,
+        maxY: 3,
+      }),
+    ).toThrow(/finish\(\)/)
+  })
 })

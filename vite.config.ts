@@ -38,13 +38,14 @@ export default defineConfig(() => {
   }
 
   return {
+    base: './',
     build: {
       outDir: 'dist',
       emptyOutDir: true,
       rollupOptions: {
         output: {
           manualChunks(id) {
-            if (id.includes('node_modules/three')) {
+            if (/node_modules[\\/]three[\\/]/.test(id)) {
               return 'three'
             }
           },

@@ -205,6 +205,9 @@ export function mountHud(opts: HudOptions): void {
   drawerList.className = 'landmark-drawer__list'
 
   const setDrawerOpen = (open: boolean): void => {
+    if (open) {
+      minimap.close()
+    }
     drawer.hidden = !open
     drawerCtrl.button.classList.toggle('is-active', open)
     drawerCtrl.button.setAttribute('aria-expanded', open ? 'true' : 'false')
@@ -269,6 +272,11 @@ export function mountHud(opts: HudOptions): void {
   })
   window.addEventListener('nsu:escape', () => {
     setDrawerOpen(false)
+  })
+  window.addEventListener('nsu:minimap-open', (ev) => {
+    if ((ev as CustomEvent<boolean>).detail === true) {
+      setDrawerOpen(false)
+    }
   })
 
   // 底部轻量操作提示（仅桌面非触控环境展示）

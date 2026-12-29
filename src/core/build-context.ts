@@ -453,6 +453,7 @@ export function createBuildContext(opts: {
     },
 
     addCollider(collider: Collider): void {
+      assertNotFinished()
       if (!opts.collision) return
       if (collider.kind === 'obb') {
         const p = toWorldXZ(collider.x, collider.z)

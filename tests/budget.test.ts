@@ -195,6 +195,49 @@ describe('RenderBudget', () => {
     )
     expect(budget.currentPixelRatio).toBeGreaterThan(0)
   })
+
+  it('resets slowStreak and fastStreak when resize is called', () => {
+    const { target } = createMockTarget()
+    const budget = new RenderBudget({
+      target,
+      devicePixelRatio: 2,
+      width: 1280,
+      height: 720,
+      initialQuality: 'high',
+    })
+
+    const initialRatio = budget.currentPixelRatio
+    let now = 0
+    budget.recordFrame(now, true)
+    for (let i = 0; i < 11; i++) {
+      now += 50
+      budget.recordFrame(now, true)
+    }
+
+    // 尺寸变更后应清零慢帧计数，因此紧接着 1 次慢帧不应触发降档
+    budget.resize(1200, 700, 2)
+    now += 50
+    budget.recordFrame(now, true)
+    expect(budget.currentPixelRatio).toBe(initialRatio)
+
+    // 先触发一次降档
+    for (let i = 0; i < 12; i++) {
+      now += 50
+      budget.recordFrame(now, true)
+    }
+    const droppedRatio = budget.currentPixelRatio
+    expect(droppedRatio).toBeLessThan(initialRatio)
+
+    // 累计 24 次快帧后 resize，紧接着 1 次快帧不应立刻回升
+    for (let i = 0; i < 24; i++) {
+      now += 14
+      budget.recordFrame(now, true)
+    }
+    budget.resize(1280, 720, 2)
+    now += 14
+    budget.recordFrame(now, true)
+    expect(budget.currentPixelRatio).toBe(droppedRatio)
+  })
 })
 
 describe('createSceneRig', () => {
@@ -204,5 +247,105 @@ describe('createSceneRig', () => {
     } as unknown as HTMLCanvasElement
 
     expect(() => createSceneRig(fakeCanvas)).toThrow(/当前浏览器不支持 WebGL2/)
+  })
+
+  it('throws when getContextAttributes returns null', () => {
+    const fakeCanvas = {
+      getContext: vi.fn(() => ({
+        getContextAttributes: () => null,
+      })),
+    } as unknown as HTMLCanvasElement
+
+    expect(() => createSceneRig(fakeCanvas)).toThrow(/当前浏览器不支持 WebGL2/)
+  })
+
+  it('handles webglcontextlost/restored callbacks and removes listeners on dispose', async () => {
+    vi.resetModules()
+    const fakeRenderer = {
+      toneMapping: 0,
+      toneMappingExposure: 1,
+      outputColorSpace: '',
+      shadowMap: { enabled: false, type: 0, autoUpdate: true, needsUpdate: false },
+      setSize: vi.fn(),
+      setPixelRatio: vi.fn(),
+      dispose: vi.fn(),
+    }
+
+    vi.doMock('three', async () => {
+      const actual = await vi.importActual<typeof import('three')>('three')
+      return {
+        ...actual,
+        WebGLRenderer: vi.fn(() => fakeRenderer),
+      }
+    })
+
+    const origWindow = (globalThis as any).window
+    const windowListeners = new Map<string, Set<(ev: any) => void>>()
+    ;(globalThis as any).window = {
+      innerWidth: 1280,
+      innerHeight: 720,
+      devicePixelRatio: 1,
+      addEventListener(type: string, fn: (ev: any) => void) {
+        let set = windowListeners.get(type)
+        if (!set) windowListeners.set(type, (set = new Set()))
+        set.add(fn)
+      },
+      removeEventListener(type: string, fn: (ev: any) => void) {
+        windowListeners.get(type)?.delete(fn)
+      },
+    }
+
+    try {
+      const canvasListeners = new Map<string, Set<(ev: any) => void>>()
+      const fakeCanvas = {
+        clientWidth: 1280,
+        clientHeight: 720,
+        getContext: vi.fn(() => ({
+          getContextAttributes: () => ({}),
+        })),
+        addEventListener(type: string, fn: (ev: any) => void) {
+          let set = canvasListeners.get(type)
+          if (!set) canvasListeners.set(type, (set = new Set()))
+          set.add(fn)
+        },
+        removeEventListener(type: string, fn: (ev: any) => void) {
+          canvasListeners.get(type)?.delete(fn)
+        },
+      } as unknown as HTMLCanvasElement
+
+      const onContextLost = vi.fn()
+      const onContextRestored = vi.fn()
+      const { createSceneRig: createMockedSceneRig } = await import('../src/core/scene')
+      const rig = createMockedSceneRig(fakeCanvas, 'high', {
+        onContextLost,
+        onContextRestored,
+      })
+
+      expect(canvasListeners.get('webglcontextlost')?.size).toBe(1)
+      expect(canvasListeners.get('webglcontextrestored')?.size).toBe(1)
+
+      const preventDefault = vi.fn()
+      for (const fn of canvasListeners.get('webglcontextlost') ?? []) {
+        fn({ preventDefault })
+      }
+      expect(preventDefault).toHaveBeenCalledTimes(1)
+      expect(onContextLost).toHaveBeenCalledTimes(1)
+
+      fakeRenderer.shadowMap.needsUpdate = false
+      for (const fn of canvasListeners.get('webglcontextrestored') ?? []) {
+        fn({})
+      }
+      expect(fakeRenderer.shadowMap.needsUpdate).toBe(true)
+      expect(onContextRestored).toHaveBeenCalledTimes(1)
+
+      rig.dispose()
+      expect(canvasListeners.get('webglcontextlost')?.size).toBe(0)
+      expect(canvasListeners.get('webglcontextrestored')?.size).toBe(0)
+      expect(windowListeners.get('resize')?.size).toBe(0)
+    } finally {
+      ;(globalThis as any).window = origWindow
+      vi.doUnmock('three')
+      vi.resetModules()
+    }
   })
 })

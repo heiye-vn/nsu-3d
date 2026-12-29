@@ -425,7 +425,7 @@ export class CollisionWorld {
       const candidates = this.queryActive(
         (cx + targetX) * 0.5,
         (cz + targetZ) * 0.5,
-        stepLen * 0.5 + r + 0.05,
+        stepLen + r + 0.05,
         feetY,
       )
       if (candidates.length === 0) {

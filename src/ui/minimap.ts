@@ -14,7 +14,99 @@ export interface MinimapHandle {
   open(): void
   close(): void
   toggle(): void
+  isOpen(): boolean
   updatePlayer(pose: NavPose): void
+}
+
+export interface LabelRect {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+export interface MinimapLabelCandidate {
+  id: string
+  text: string
+  sx: number
+  sy: number
+  priority: number
+  order: number
+  width: number
+}
+
+export interface PlacedMinimapLabel {
+  id: string
+  text: string
+  x: number
+  y: number
+  baseline: 'bottom' | 'top'
+  isActive: boolean
+  rect: LabelRect
+}
+
+const LABEL_FONT_HEIGHT_PX = 12
+const LABEL_PAD_X = 3
+const LABEL_PAD_Y = 2
+const LABEL_OFFSET_ABOVE_PX = 7
+const LABEL_OFFSET_BELOW_PX = 9
+
+function rectsOverlap(a: LabelRect, b: LabelRect): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+}
+
+/**
+ * 对小地图地标标签执行屏幕空间 AABB 碰撞避让（优先级：高亮 > hero > medium）。
+ * 默认置于圆点上方，若碰撞则尝试圆点下方回退，仍碰撞则跳过标签但保留圆点。
+ */
+export function layoutMinimapLabels(candidates: MinimapLabelCandidate[]): PlacedMinimapLabel[] {
+  const sorted = [...candidates].sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority
+    return a.order - b.order
+  })
+
+  const placed: PlacedMinimapLabel[] = []
+  for (const c of sorted) {
+    const halfW = c.width * 0.5 + LABEL_PAD_X
+    const aboveRect: LabelRect = {
+      left: c.sx - halfW,
+      right: c.sx + halfW,
+      top: c.sy - LABEL_OFFSET_ABOVE_PX - LABEL_FONT_HEIGHT_PX - LABEL_PAD_Y,
+      bottom: c.sy - LABEL_OFFSET_ABOVE_PX + LABEL_PAD_Y,
+    }
+    if (!placed.some((p) => rectsOverlap(aboveRect, p.rect))) {
+      placed.push({
+        id: c.id,
+        text: c.text,
+        x: c.sx,
+        y: c.sy - LABEL_OFFSET_ABOVE_PX,
+        baseline: 'bottom',
+        isActive: c.priority === 0,
+        rect: aboveRect,
+      })
+      continue
+    }
+
+    const belowRect: LabelRect = {
+      left: c.sx - halfW,
+      right: c.sx + halfW,
+      top: c.sy + LABEL_OFFSET_BELOW_PX - LABEL_PAD_Y,
+      bottom: c.sy + LABEL_OFFSET_BELOW_PX + LABEL_FONT_HEIGHT_PX + LABEL_PAD_Y,
+    }
+    if (!placed.some((p) => rectsOverlap(belowRect, p.rect))) {
+      placed.push({
+        id: c.id,
+        text: c.text,
+        x: c.sx,
+        y: c.sy + LABEL_OFFSET_BELOW_PX,
+        baseline: 'top',
+        isActive: c.priority === 0,
+        rect: belowRect,
+      })
+    }
+  }
+
+  return placed
 }
 
 const MAX_ZOOM = 8
@@ -234,8 +326,9 @@ export function mountMinimap(opts: {
   data: CampusData
   onSelectPoint: (x: number, z: number, walk: boolean) => void
   onSelectLandmark: (id: string, walk?: boolean) => void
+  onOpenChange?: (open: boolean) => void
 }): MinimapHandle {
-  const { container, data, onSelectPoint, onSelectLandmark } = opts
+  const { container, data, onSelectPoint, onSelectLandmark, onOpenChange } = opts
   const searchItems = buildSearchItems(data)
   const bounds = computeCampusBounds(data)
 
@@ -486,32 +579,66 @@ export function mountMinimap(opts: {
       ctx.stroke()
     }
 
-    // 地标锚点与标签
-    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'bottom'
-    for (const lm of data.landmarks) {
+    // 地标锚点与标签（圆点全部保留，标签按优先级做 AABB 碰撞避让）
+    const visibleLandmarks: Array<{
+      lm: LandmarkAnchor
+      sx: number
+      sy: number
+      isActive: boolean
+      priority: number
+      order: number
+    }> = []
+    for (let i = 0; i < data.landmarks.length; i++) {
+      const lm = data.landmarks[i]
       const sx = toScreenX(lm.center.x)
       const sy = toScreenY(lm.center.z)
       if (sx < -60 || sx > w + 60 || sy < -40 || sy > h + 40) continue
-
       const isActive = highlightedId === lm.id
+      const priority = isActive ? 0 : lm.tier === 'hero' ? 1 : 2
+      visibleLandmarks.push({ lm, sx, sy, isActive, priority, order: i })
+    }
+
+    // 先按低到高优先级画圆点，保证高亮/hero 圆点在最上层
+    const dotsByPriority = [...visibleLandmarks].sort((a, b) => {
+      if (a.priority !== b.priority) return b.priority - a.priority
+      return a.order - b.order
+    })
+    for (const item of dotsByPriority) {
       ctx.beginPath()
-      ctx.arc(sx, sy, isActive ? 6 : lm.tier === 'hero' ? 4.5 : 3.5, 0, Math.PI * 2)
-      ctx.fillStyle = isActive ? '#f5c56c' : lm.tier === 'hero' ? '#6fd1b0' : '#b7d4c9'
+      ctx.arc(item.sx, item.sy, item.isActive ? 6 : item.lm.tier === 'hero' ? 4.5 : 3.5, 0, Math.PI * 2)
+      ctx.fillStyle = item.isActive ? '#f5c56c' : item.lm.tier === 'hero' ? '#6fd1b0' : '#b7d4c9'
       ctx.fill()
       ctx.lineWidth = 1.5
       ctx.strokeStyle = '#101917'
       ctx.stroke()
+    }
 
-      if (zoom >= 0.85 || lm.tier === 'hero' || isActive) {
-        const shortName = lm.name.length > 9 ? lm.name.replace(/（.*?）/g, '') : lm.name
-        ctx.lineWidth = 3
-        ctx.strokeStyle = 'rgba(16, 25, 23, 0.9)'
-        ctx.strokeText(shortName, sx, sy - 7)
-        ctx.fillStyle = isActive ? '#ffe4ad' : '#f4f1ea'
-        ctx.fillText(shortName, sx, sy - 7)
+    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.textAlign = 'center'
+    const labelCandidates: MinimapLabelCandidate[] = []
+    for (const item of visibleLandmarks) {
+      if (zoom >= 0.85 || item.lm.tier === 'hero' || item.isActive) {
+        const shortName = item.lm.name.length > 9 ? item.lm.name.replace(/（.*?）/g, '') : item.lm.name
+        labelCandidates.push({
+          id: item.lm.id,
+          text: shortName,
+          sx: item.sx,
+          sy: item.sy,
+          priority: item.priority,
+          order: item.order,
+          width: ctx.measureText(shortName).width,
+        })
       }
+    }
+
+    const placedLabels = layoutMinimapLabels(labelCandidates)
+    for (const label of placedLabels) {
+      ctx.textBaseline = label.baseline
+      ctx.lineWidth = 3
+      ctx.strokeStyle = 'rgba(16, 25, 23, 0.9)'
+      ctx.strokeText(label.text, label.x, label.y)
+      ctx.fillStyle = label.isActive ? '#ffe4ad' : '#f4f1ea'
+      ctx.fillText(label.text, label.x, label.y)
     }
 
     // 玩家当前位置与朝向扇形（yaw = 0 朝正北 -Z，顺时针为正）
@@ -730,6 +857,7 @@ export function mountMinimap(opts: {
 
   canvas.addEventListener('pointerup', (ev) => finishCanvasPointer(ev, true))
   canvas.addEventListener('pointercancel', (ev) => finishCanvasPointer(ev, false))
+  canvas.addEventListener('lostpointercapture', (ev) => finishCanvasPointer(ev, false))
 
   canvas.addEventListener(
     'wheel',
@@ -777,6 +905,7 @@ export function mountMinimap(opts: {
     if (isOpen) return
     isOpen = true
     overlay.hidden = false
+    onOpenChange?.(true)
     syncCanvasSize()
     updateSearch()
     requestAnimationFrame(() => {
@@ -794,6 +923,7 @@ export function mountMinimap(opts: {
     isOpen = false
     overlay.hidden = true
     dragPointerId = null
+    onOpenChange?.(false)
   }
 
   function toggle(): void {
@@ -808,5 +938,5 @@ export function mountMinimap(opts: {
     }
   }
 
-  return { open, close, toggle, updatePlayer }
+  return { open, close, toggle, isOpen: () => isOpen, updatePlayer }
 }

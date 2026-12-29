@@ -8,6 +8,7 @@ const MAX_ONLINE_INITIAL_BYTES = 3 * 1024 * 1024
 const EXTERNAL_SCRIPT_PATTERN = /<script[^>]*\ssrc=/i
 const EXTERNAL_STYLESHEET_PATTERN = /<link[^>]*rel=["']stylesheet["']/i
 const REFS_LEAK_PATTERN = /refs\//i
+const ROOT_ABS_ASSETS_PATTERN = /\b(?:src|href)\s*=\s*["']?\/assets\//i
 const REQUIRED_SINGLE_FILE_MARKER = '个人作品 · 非官方'
 
 /**
@@ -105,6 +106,9 @@ export async function verifyBuildArtifacts({ distDir, singleFilePath }) {
   const indexHtml = await readFile(path.join(distRoot, 'index.html'), 'utf8')
   if (REFS_LEAK_PATTERN.test(indexHtml)) {
     throw new Error('在线构建 index.html 包含禁止的 refs/ 路径泄漏')
+  }
+  if (ROOT_ABS_ASSETS_PATTERN.test(indexHtml)) {
+    throw new Error('在线构建 index.html 包含禁止的根绝对路径 /assets/（请使用相对路径 ./assets/）')
   }
   const assetRefs = collectInitialAssetRefs(indexHtml)
 

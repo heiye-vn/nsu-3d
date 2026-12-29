@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { parseCampusGeoJSON } from '../src/core/campus-schema'
-import { mountMinimap, searchCampus, type SearchItem } from '../src/ui/minimap'
+import {
+  layoutMinimapLabels,
+  mountMinimap,
+  searchCampus,
+  type SearchItem,
+} from '../src/ui/minimap'
 
 function loadCampusSearchItems(): SearchItem[] {
   const raw = readFileSync(resolve(process.cwd(), 'data/campus.geojson'), 'utf8')
@@ -212,23 +217,31 @@ describe('mountMinimap landmark Shift+click walk support', () => {
       const container = createStubElement('div')
       const onSelectPoint = vi.fn()
       const onSelectLandmark = vi.fn()
+      const onOpenChange = vi.fn()
       const minimap = mountMinimap({
         container: container as unknown as HTMLElement,
         data,
         onSelectPoint,
         onSelectLandmark,
+        onOpenChange,
       })
 
       const searchInput = findByClass(container, 'minimap-search-input')[0]
       const canvas = findByClass(container, 'minimap-canvas')[0]
 
+      expect(minimap.isOpen()).toBe(false)
+
       // 1. 列表普通点击地标 -> walk=false
       minimap.open()
+      expect(minimap.isOpen()).toBe(true)
+      expect(onOpenChange).toHaveBeenLastCalledWith(true)
       searchInput.value = 'sovo'
       searchInput.dispatch('input')
       let resultBtns = findByClass(container, 'minimap-result-btn')
       resultBtns[0].dispatch('click', { shiftKey: false })
       expect(onSelectLandmark).toHaveBeenLastCalledWith('sovo', false)
+      expect(minimap.isOpen()).toBe(false)
+      expect(onOpenChange).toHaveBeenLastCalledWith(false)
 
       // 2. 列表 Shift+单击地标 -> walk=true
       minimap.open()
@@ -273,11 +286,86 @@ describe('mountMinimap landmark Shift+click walk support', () => {
       canvas.dispatch('pointerdown', { pointerId: 2, button: 0, clientX: gx, clientY: gy })
       canvas.dispatch('pointerup', { pointerId: 2, button: 0, clientX: gx, clientY: gy, shiftKey: false })
       expect(onSelectLandmark).toHaveBeenLastCalledWith('gate', false)
+
+      // 5. lostpointercapture 应取消当前拖拽且不触发跳转
+      minimap.open()
+      const callsBefore = onSelectLandmark.mock.calls.length
+      canvas.dispatch('pointerdown', { pointerId: 3, button: 0, clientX: gx, clientY: gy })
+      canvas.dispatch('lostpointercapture', { pointerId: 3, button: 0, clientX: gx, clientY: gy })
+      canvas.dispatch('pointerup', { pointerId: 3, button: 0, clientX: gx, clientY: gy })
+      expect(onSelectLandmark.mock.calls.length).toBe(callsBefore)
+      expect(minimap.isOpen()).toBe(true)
       expect(onSelectPoint).not.toHaveBeenCalled()
+
+      // 重复关闭不应重复触发 onOpenChange
+      minimap.close()
+      const closeCallCount = onOpenChange.mock.calls.length
+      minimap.close()
+      expect(onOpenChange.mock.calls.length).toBe(closeCallCount)
     } finally {
       ;(globalThis as any).document = origDocument
       ;(globalThis as any).window = origWindow
       ;(globalThis as any).requestAnimationFrame = origRaf
+    }
+  })
+})
+
+describe('layoutMinimapLabels', () => {
+  it('按优先级避让，支持下方回退并在上下均冲突时跳过重叠标签', () => {
+    const placed = layoutMinimapLabels([
+      { id: 'medium', text: '普通楼', sx: 100, sy: 100, priority: 2, order: 0, width: 40 },
+      { id: 'hero', text: '主地标', sx: 102, sy: 100, priority: 1, order: 1, width: 40 },
+      { id: 'active', text: '高亮楼', sx: 100, sy: 100, priority: 0, order: 2, width: 40 },
+    ])
+
+    // 高亮占上方，hero 回退到下方，medium 上下均撞 -> 跳过
+    expect(placed.map((p) => ({ id: p.id, baseline: p.baseline }))).toEqual([
+      { id: 'active', baseline: 'bottom' },
+      { id: 'hero', baseline: 'top' },
+    ])
+  })
+
+  it('默认缩放下校园真实地标标签两两无 AABB 重叠', () => {
+    const raw = readFileSync(resolve(process.cwd(), 'data/campus.geojson'), 'utf8')
+    const data = parseCampusGeoJSON(JSON.parse(raw))
+    const includePoints: Array<{ x: number; z: number }> = []
+    for (const b of data.buildings) includePoints.push(...b.ring)
+    for (const g of data.greens) includePoints.push(...g.ring)
+    for (const p of data.plazas) includePoints.push(...p.ring)
+    for (const w of data.waters) includePoints.push(...w.ring)
+    for (const r of data.roads) includePoints.push(...r.points)
+    for (const lm of data.landmarks) includePoints.push(lm.center, lm.landingPoint)
+    const minX = Math.min(...includePoints.map((p) => p.x)) - 28
+    const maxX = Math.max(...includePoints.map((p) => p.x)) + 28
+    const minZ = Math.min(...includePoints.map((p) => p.z)) - 28
+    const maxZ = Math.max(...includePoints.map((p) => p.z)) + 28
+    const cx = (minX + maxX) * 0.5
+    const cz = (minZ + maxZ) * 0.5
+    const fitScale = Math.min(600 / Math.max(40, maxX - minX), 400 / Math.max(40, maxZ - minZ)) * 0.92
+
+    const candidates = data.landmarks.map((lm, i) => {
+      const shortName = lm.name.length > 9 ? lm.name.replace(/（.*?）/g, '') : lm.name
+      const approxWidth = [...shortName].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 127 ? 11 : 6.5), 0)
+      return {
+        id: lm.id,
+        text: shortName,
+        sx: 300 + (lm.center.x - cx) * fitScale,
+        sy: 200 + (lm.center.z - cz) * fitScale,
+        priority: lm.tier === 'hero' ? 1 : 2,
+        order: i,
+        width: approxWidth,
+      }
+    })
+
+    const placed = layoutMinimapLabels(candidates)
+    expect(placed.length).toBeGreaterThan(0)
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i].rect
+        const b = placed[j].rect
+        const overlaps = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+        expect(overlaps, `${placed[i].text} 与 ${placed[j].text} 不应重叠`).toBe(false)
+      }
     }
   })
 })

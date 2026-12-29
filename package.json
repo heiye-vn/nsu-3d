@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
   "description": "漫游青城 · 成都东软学院三维校园（个人作品）",
   "scripts": {
     "dev": "vite",
