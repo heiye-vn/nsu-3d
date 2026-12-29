@@ -10,7 +10,8 @@
     "build": "vite build",
     "build:single": "BUILD_MODE=single vite build",
     "verify:build": "node tools/verify-build.mjs",
-    "validate:data": "node tools/validate-data.mjs"
+    "validate:data": "node tools/validate-data.mjs",
+    "verify:m1": "npm run validate:data && npm test && npm run build && npm run build:single && npm run verify:build"
   },
   "dependencies": {
     "earcut": "^3.0.1",
