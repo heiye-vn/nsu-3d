@@ -233,7 +233,7 @@ export function mountMinimap(opts: {
   container: HTMLElement
   data: CampusData
   onSelectPoint: (x: number, z: number, walk: boolean) => void
-  onSelectLandmark: (id: string) => void
+  onSelectLandmark: (id: string, walk?: boolean) => void
 }): MinimapHandle {
   const { container, data, onSelectPoint, onSelectLandmark } = opts
   const searchItems = buildSearchItems(data)
@@ -544,7 +544,7 @@ export function mountMinimap(opts: {
 
   function selectItem(item: SearchItem, walk: boolean): void {
     if (item.isLandmark) {
-      onSelectLandmark(item.id)
+      onSelectLandmark(item.id, walk)
     } else {
       onSelectPoint(item.center.x, item.center.z, walk)
     }
@@ -721,7 +721,7 @@ export function mountMinimap(opts: {
     const wz = toWorldZ(sy)
     const nearest = findNearestLandmark(wx, wz)
     if (nearest) {
-      onSelectLandmark(nearest.id)
+      onSelectLandmark(nearest.id, ev.shiftKey)
     } else {
       onSelectPoint(wx, wz, ev.shiftKey)
     }

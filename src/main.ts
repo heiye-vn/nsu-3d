@@ -218,8 +218,8 @@ async function boot(): Promise<void> {
     onSelectPoint(x, z, walk) {
       navigator.flyToPoint(x, z, walk)
     },
-    onSelectLandmark(id) {
-      navigator.flyToLandmark(id, false)
+    onSelectLandmark(id, walk) {
+      navigator.flyToLandmark(id, Boolean(walk))
     },
   })
   minimapRef = minimap
@@ -357,7 +357,8 @@ async function boot(): Promise<void> {
       return
     }
 
-    const dYaw = -dx * ROTATE_SENS_RAD_PER_PX
+    const dYaw =
+      navigator.mode === 'walk' ? -dx * ROTATE_SENS_RAD_PER_PX : dx * ROTATE_SENS_RAD_PER_PX
     const dPitch =
       navigator.mode === 'walk' ? dy * ROTATE_SENS_RAD_PER_PX : -dy * ROTATE_SENS_RAD_PER_PX
     navigator.rotate(dYaw, dPitch)

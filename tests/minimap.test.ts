@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { parseCampusGeoJSON } from '../src/core/campus-schema'
-import { searchCampus, type SearchItem } from '../src/ui/minimap'
+import { mountMinimap, searchCampus, type SearchItem } from '../src/ui/minimap'
 
 function loadCampusSearchItems(): SearchItem[] {
   const raw = readFileSync(resolve(process.cwd(), 'data/campus.geojson'), 'utf8')
@@ -109,5 +109,175 @@ describe('searchCampus', () => {
     expect(emptyResult.map((i) => i.id)).toEqual(['lm1', 'b1'])
     expect(synthetic.map((i) => i.id)).toEqual(snapshot)
     expect(searchCampus(synthetic, ' ')).toHaveLength(2)
+  })
+})
+
+function createStubElement(tag: string) {
+  const listeners = new Map<string, Set<(ev: any) => void>>()
+  const classSet = new Set<string>()
+  const children: any[] = []
+  let _text = ''
+  const el: any = {
+    tagName: tag.toUpperCase(),
+    className: '',
+    hidden: false,
+    type: '',
+    value: '',
+    placeholder: '',
+    title: '',
+    autocomplete: '',
+    spellcheck: false,
+    children,
+    classList: {
+      add: (...names: string[]) => names.forEach((n) => classSet.add(n)),
+      remove: (...names: string[]) => names.forEach((n) => classSet.delete(n)),
+      contains: (name: string) => classSet.has(name),
+    },
+    set textContent(v: string) {
+      _text = v
+      if (v === '') children.length = 0
+    },
+    get textContent() {
+      return _text
+    },
+    append(...nodes: any[]) {
+      children.push(...nodes)
+    },
+    appendChild(node: any) {
+      children.push(node)
+      return node
+    },
+    setAttribute() {},
+    addEventListener(type: string, fn: (ev: any) => void) {
+      let set = listeners.get(type)
+      if (!set) {
+        set = new Set()
+        listeners.set(type, set)
+      }
+      set.add(fn)
+    },
+    removeEventListener(type: string, fn: (ev: any) => void) {
+      listeners.get(type)?.delete(fn)
+    },
+    dispatch(type: string, ev: any = {}) {
+      for (const fn of Array.from(listeners.get(type) ?? [])) {
+        fn(ev)
+      }
+    },
+    getBoundingClientRect() {
+      return { left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 }
+    },
+    getContext() {
+      return null
+    },
+    setPointerCapture: vi.fn(),
+    releasePointerCapture: vi.fn(),
+    focus: vi.fn(),
+    select: vi.fn(),
+  }
+  return el
+}
+
+function findByClass(root: any, cls: string): any[] {
+  const found: any[] = []
+  const walk = (node: any) => {
+    if (!node) return
+    if (typeof node.className === 'string' && node.className.split(/\s+/).includes(cls)) {
+      found.push(node)
+    }
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) walk(child)
+    }
+  }
+  walk(root)
+  return found
+}
+
+describe('mountMinimap landmark Shift+click walk support', () => {
+  it('列表点击、回车与画布点击地标时正确传递 walk 标志', () => {
+    const raw = readFileSync(resolve(process.cwd(), 'data/campus.geojson'), 'utf8')
+    const data = parseCampusGeoJSON(JSON.parse(raw))
+
+    const origDocument = (globalThis as any).document
+    const origWindow = (globalThis as any).window
+    const origRaf = (globalThis as any).requestAnimationFrame
+    ;(globalThis as any).document = {
+      createElement: (tag: string) => createStubElement(tag),
+      createElementNS: (_ns: string, tag: string) => createStubElement(tag),
+    }
+    ;(globalThis as any).window = { devicePixelRatio: 1 }
+    ;(globalThis as any).requestAnimationFrame = () => 0
+
+    try {
+      const container = createStubElement('div')
+      const onSelectPoint = vi.fn()
+      const onSelectLandmark = vi.fn()
+      const minimap = mountMinimap({
+        container: container as unknown as HTMLElement,
+        data,
+        onSelectPoint,
+        onSelectLandmark,
+      })
+
+      const searchInput = findByClass(container, 'minimap-search-input')[0]
+      const canvas = findByClass(container, 'minimap-canvas')[0]
+
+      // 1. 列表普通点击地标 -> walk=false
+      minimap.open()
+      searchInput.value = 'sovo'
+      searchInput.dispatch('input')
+      let resultBtns = findByClass(container, 'minimap-result-btn')
+      resultBtns[0].dispatch('click', { shiftKey: false })
+      expect(onSelectLandmark).toHaveBeenLastCalledWith('sovo', false)
+
+      // 2. 列表 Shift+单击地标 -> walk=true
+      minimap.open()
+      searchInput.value = 'sovo'
+      searchInput.dispatch('input')
+      resultBtns = findByClass(container, 'minimap-result-btn')
+      resultBtns[0].dispatch('click', { shiftKey: true })
+      expect(onSelectLandmark).toHaveBeenLastCalledWith('sovo', true)
+
+      // 3. 搜索框 Shift+Enter 命中地标 -> walk=true
+      minimap.open()
+      searchInput.value = '华天'
+      searchInput.dispatch('input')
+      searchInput.dispatch('keydown', { key: 'Enter', shiftKey: true, preventDefault: vi.fn() })
+      expect(onSelectLandmark).toHaveBeenLastCalledWith('library', true)
+
+      // 4. 画布单击地标中心（复现 minimap 的 fitScale + center 投影）
+      const includePoints: Array<{ x: number; z: number }> = []
+      for (const b of data.buildings) includePoints.push(...b.ring)
+      for (const g of data.greens) includePoints.push(...g.ring)
+      for (const p of data.plazas) includePoints.push(...p.ring)
+      for (const w of data.waters) includePoints.push(...w.ring)
+      for (const r of data.roads) includePoints.push(...r.points)
+      for (const lm of data.landmarks) includePoints.push(lm.center, lm.landingPoint)
+      const minX = Math.min(...includePoints.map((p) => p.x)) - 28
+      const maxX = Math.max(...includePoints.map((p) => p.x)) + 28
+      const minZ = Math.min(...includePoints.map((p) => p.z)) - 28
+      const maxZ = Math.max(...includePoints.map((p) => p.z)) + 28
+      const cx = (minX + maxX) * 0.5
+      const cz = (minZ + maxZ) * 0.5
+      const fitScale = Math.min(600 / Math.max(40, maxX - minX), 400 / Math.max(40, maxZ - minZ)) * 0.92
+      const gate = data.landmarks.find((lm) => lm.id === 'gate')!
+      const gx = 300 + (gate.center.x - cx) * fitScale
+      const gy = 200 + (gate.center.z - cz) * fitScale
+
+      minimap.open()
+      canvas.dispatch('pointerdown', { pointerId: 1, button: 0, clientX: gx, clientY: gy })
+      canvas.dispatch('pointerup', { pointerId: 1, button: 0, clientX: gx, clientY: gy, shiftKey: true })
+      expect(onSelectLandmark).toHaveBeenLastCalledWith('gate', true)
+
+      minimap.open()
+      canvas.dispatch('pointerdown', { pointerId: 2, button: 0, clientX: gx, clientY: gy })
+      canvas.dispatch('pointerup', { pointerId: 2, button: 0, clientX: gx, clientY: gy, shiftKey: false })
+      expect(onSelectLandmark).toHaveBeenLastCalledWith('gate', false)
+      expect(onSelectPoint).not.toHaveBeenCalled()
+    } finally {
+      ;(globalThis as any).document = origDocument
+      ;(globalThis as any).window = origWindow
+      ;(globalThis as any).requestAnimationFrame = origRaf
+    }
   })
 })
