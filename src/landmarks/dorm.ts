@@ -167,7 +167,7 @@ export const dormLandmark: Landmark = {
           lx: sx * (mainW * 0.5 - 0.55),
           lz: sz * (mainD * 0.5 - 0.55),
           bottomY: plinthTopY,
-          topY: eaveY,
+          topY: eaveY - 0.06,
           w: 1.45,
           d: 1.45,
           material: DORM_COLORS.wallTrim,

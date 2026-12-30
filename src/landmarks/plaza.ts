@@ -96,10 +96,10 @@ function buildGinkgoPlanter(opts: {
   })
   ctx.box({
     x: spec.lx,
-    y: soilY + 0.08,
+    y: soilY + 0.03,
     z: spec.lz,
     w: spec.w - 0.72,
-    h: 0.16,
+    h: 0.14,
     d: spec.d - 0.72,
     material: PLAZA_COLORS.soil,
   })

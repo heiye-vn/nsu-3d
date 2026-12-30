@@ -306,7 +306,9 @@ export function addCurtainWallBlock(ctx: BuildContext, opts: CurtainWallBlockOpt
   const parapetH = opts.parapetHeight ?? 0.45
   const faces = new Set(opts.faces ?? ['front', 'back', 'left', 'right'])
 
-  // 退进玻璃幕墙核心体
+  // 退进玻璃幕墙核心体（上下内收于首顶层裙墙之内，避免与屋顶面/底面共面产生 Z-fighting）
+  const spandrelH = Math.min(0.68, floorH * 0.22)
+  const glassH = Math.max(0.1, opts.height - spandrelH * 0.6)
   placeLocalBox(
     ctx,
     ox,
@@ -317,30 +319,30 @@ export function addCurtainWallBlock(ctx: BuildContext, opts: CurtainWallBlockOpt
     opts.height * 0.5,
     0,
     Math.max(0.2, opts.width - 0.14),
-    opts.height,
+    glassH,
     Math.max(0.2, opts.depth - 0.14),
     glassColor,
   )
 
   // 楼层裙墙水平线条
-  const spandrelH = Math.min(0.68, floorH * 0.22)
   for (let f = 0; f <= floors; f++) {
     const y = f === floors ? opts.height - spandrelH * 0.5 : Math.max(spandrelH * 0.5, f * floorH)
     placeLocalBox(ctx, ox, oz, opts.baseY, yaw, 0, y, 0, opts.width + 0.08, spandrelH, opts.depth + 0.08, spandrelColor)
   }
 
-  // 竖向铝框竖梃
+  // 竖向铝框竖梃（上下略内收于裙墙边缘，避免与屋顶面共面闪烁）
   const mullionW = 0.14
   const mullionD = 0.16
+  const mullionH = Math.max(0.1, opts.height - 0.08)
   if (faces.has('front') || faces.has('back')) {
     const cols = Math.max(2, Math.round(opts.width / bayWidth))
     for (let i = 0; i <= cols; i++) {
       const lx = -opts.width * 0.5 + (opts.width * i) / cols
       if (faces.has('front')) {
-        placeLocalBox(ctx, ox, oz, opts.baseY, yaw, lx, opts.height * 0.5, opts.depth * 0.5, mullionW, opts.height, mullionD, mullionColor)
+        placeLocalBox(ctx, ox, oz, opts.baseY, yaw, lx, opts.height * 0.5, opts.depth * 0.5, mullionW, mullionH, mullionD, mullionColor)
       }
       if (faces.has('back')) {
-        placeLocalBox(ctx, ox, oz, opts.baseY, yaw, lx, opts.height * 0.5, -opts.depth * 0.5, mullionW, opts.height, mullionD, mullionColor)
+        placeLocalBox(ctx, ox, oz, opts.baseY, yaw, lx, opts.height * 0.5, -opts.depth * 0.5, mullionW, mullionH, mullionD, mullionColor)
       }
     }
   }
@@ -349,10 +351,10 @@ export function addCurtainWallBlock(ctx: BuildContext, opts: CurtainWallBlockOpt
     for (let i = 0; i <= cols; i++) {
       const lz = -opts.depth * 0.5 + (opts.depth * i) / cols
       if (faces.has('right')) {
-        placeLocalBox(ctx, ox, oz, opts.baseY, yaw, opts.width * 0.5, opts.height * 0.5, lz, mullionD, opts.height, mullionW, mullionColor)
+        placeLocalBox(ctx, ox, oz, opts.baseY, yaw, opts.width * 0.5, opts.height * 0.5, lz, mullionD, mullionH, mullionW, mullionColor)
       }
       if (faces.has('left')) {
-        placeLocalBox(ctx, ox, oz, opts.baseY, yaw, -opts.width * 0.5, opts.height * 0.5, lz, mullionD, opts.height, mullionW, mullionColor)
+        placeLocalBox(ctx, ox, oz, opts.baseY, yaw, -opts.width * 0.5, opts.height * 0.5, lz, mullionD, mullionH, mullionW, mullionColor)
       }
     }
   }

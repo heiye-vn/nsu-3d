@@ -153,8 +153,8 @@ export const libraryLandmark: Landmark = {
       addBoxBetween({ lx: mx, lz: frontWallZ + 0.46, bottomY: plinthTopY, topY: plinthTopY + 7.5, w: 0.24, d: 0.22, material: LIBRARY_COLORS.trimDark })
     }
 
-    // 柱廊平台与 6 根双层通高方柱
-    addBoxBetween({ lx: 0, lz: frontWallZ + 1.65, bottomY: foundationY, topY: plinthTopY, w: 23.6, d: 3.5, material: LIBRARY_COLORS.plinthStone })
+    // 柱廊平台与 6 根双层通高方柱（前缘略出挑于深色基座，消除正面共面闪烁）
+    addBoxBetween({ lx: 0, lz: frontWallZ + 1.72, bottomY: foundationY, topY: plinthTopY, w: 23.6, d: 3.64, material: LIBRARY_COLORS.plinthStone })
     const colZ = frontWallZ + 2.75
     for (const cx of [-9.8, -5.9, -2.0, 2.0, 5.9, 9.8]) {
       addBoxBetween({ lx: cx, lz: colZ, bottomY: plinthTopY, topY: plinthTopY + 0.45, w: 1.06, d: 1.06, material: LIBRARY_COLORS.plinthDark })

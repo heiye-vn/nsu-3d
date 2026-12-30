@@ -306,8 +306,8 @@ export const teachingLandmark: Landmark = {
       addBoxBetween({ lx: sx * 27.15, lz: wingZ + wingD * 0.5 - 0.5, bottomY: plinthTopY, topY: roofY + 0.72, w: 1.35, d: 1.4, material: TEACHING_COLORS.wallWarm })
     }
 
-    // 入口内凹幕墙与双层大厅背景
-    addBoxBetween({ lx: 0, lz: 10.4, bottomY: plinthTopY, topY: roofY, w: 22.0, d: 1.6, material: TEACHING_COLORS.glassDeep })
+    // 入口内凹幕墙与双层大厅背景（顶面内收于屋顶板之下防共面闪烁）
+    addBoxBetween({ lx: 0, lz: 10.4, bottomY: plinthTopY, topY: roofY - 0.2, w: 22.0, d: 1.6, material: TEACHING_COLORS.glassDeep })
     for (let f = 1; f < floors; f++) {
       addBoxBetween({
         lx: 0,

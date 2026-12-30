@@ -350,15 +350,24 @@ export const sovoLandmark: Landmark = {
       material: SOVO_COLORS.wallGray,
     })
 
-    // 前置 3 层创客中庭（顶面留作 4 层开放屋顶露台）
+    // 前置 3 层创客中庭（顶面留作 4 层开放屋顶露台；上下双层基座与主楼基座材质层级对齐，消除顶面共面冲突）
     addBoxBetween({
       lx: 0,
       lz: atriumZ,
       bottomY: foundationY,
-      topY: plinthTopY,
-      w: atriumW + 1.0,
-      d: atriumD + 0.6,
+      topY: baseY + 0.35,
+      w: atriumW + 1.2,
+      d: atriumD + 0.8,
       material: SOVO_COLORS.plinthDark,
+    })
+    addBoxBetween({
+      lx: 0,
+      lz: atriumZ,
+      bottomY: baseY + 0.35,
+      topY: plinthTopY,
+      w: atriumW + 0.8,
+      d: atriumD + 0.5,
+      material: SOVO_COLORS.plinthStone,
     })
     addCurtainWallBlock(ctx, {
       x: 0,

@@ -353,9 +353,9 @@ export const gateLandmark: Landmark = {
     buildGateSide({ ctx, terrain, placement, disposables, side: -1 })
     buildGateSide({ ctx, terrain, placement, disposables, side: 1 })
 
-    // 门楼横梁额枋（底标高 baseY + 5.15 m，净空充裕）
+    // 门楼横梁额枋（底标高 baseY + 5.15 m，顶面略收于柱帽之下防共面闪烁）
     const lintelW = (PASSAGE_HALF_WIDTH + PIER_WIDTH + 0.25) * 2
-    ctx.box({ x: 0, y: baseY + 5.7, z: 0, w: lintelW, h: 1.1, d: 2.55, material: GATE_COLORS.pierDark })
+    ctx.box({ x: 0, y: baseY + 5.68, z: 0, w: lintelW, h: 1.06, d: 2.55, material: GATE_COLORS.pierDark })
     ctx.box({ x: 0, y: baseY + 5.04, z: 0, w: lintelW + 0.5, h: 0.22, d: 2.72, material: CHUANXI_COLORS.timber })
     ctx.box({ x: 0, y: baseY + 6.32, z: 0, w: lintelW + 0.85, h: 0.24, d: 2.78, material: GATE_COLORS.pierCap })
 

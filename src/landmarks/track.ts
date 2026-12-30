@@ -434,15 +434,15 @@ export const trackLandmark: Landmark = {
         material: TRACK_COLORS.concreteDark,
       })
       for (const sx of [-1, 1] as const) {
-        const ex = wing.cx + sx * (wing.w * 0.5 - 0.32)
+        const ex = wing.cx + sx * (wing.w * 0.5 - 0.3)
         const sideH = baseY + 4.4 - standBot
         ctx.box({
           x: ex,
           y: standBot + sideH * 0.5,
           z: zCenter,
-          w: 0.64,
+          w: 0.68,
           h: sideH,
-          d: depth,
+          d: depth + 0.04,
           material: TRACK_COLORS.concrete,
         })
       }
