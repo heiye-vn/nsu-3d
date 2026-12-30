@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as THREE from 'three'
-import { describe, expect, it } from 'vitest'
-import { buildCampus } from '../src/builders/campus'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { buildCampus, type BuiltCampus } from '../src/builders/campus'
 import {
   LANDMARK_IDS,
   parseCampusGeoJSON,
@@ -19,6 +19,7 @@ import {
   type TerrainMeta,
   type TerrainSampler,
 } from '../src/core/terrain'
+import { ALL_LANDMARKS } from '../src/landmarks/index'
 
 const DATA_DIR = resolve(process.cwd(), 'data')
 const DT = 1 / 60
@@ -65,6 +66,7 @@ async function loadRealCampusWorld(): Promise<{
   data: CampusData
   terrain: TerrainSampler
   collision: CollisionWorld
+  built: BuiltCampus
 }> {
   const rawGeo = JSON.parse(readFileSync(resolve(DATA_DIR, 'campus.geojson'), 'utf8'))
   const data = parseCampusGeoJSON(rawGeo)
@@ -81,8 +83,14 @@ async function loadRealCampusWorld(): Promise<{
     data.buildings.map((b) => b.ring),
   )
   const collision = new CollisionWorld()
-  buildCampus({ data, terrain, collision, quality: 'high' })
-  return { data, terrain, collision }
+  const built = buildCampus({
+    data,
+    terrain,
+    collision,
+    quality: 'high',
+    landmarks: ALL_LANDMARKS,
+  })
+  return { data, terrain, collision, built }
 }
 
 /**
@@ -312,9 +320,27 @@ function simulateWalkRoute(
   }
 }
 
-describe('M1 全校可达性回归测试', () => {
-  it('所有楼宇多边形顶点均在地形边界内，且 11 个地标落点均未被阻挡', async () => {
-    const { data, terrain, collision } = await loadRealCampusWorld()
+describe('M2 全校 11 精建地标可达性与门禁回归测试', () => {
+  let world: {
+    data: CampusData
+    terrain: TerrainSampler
+    collision: CollisionWorld
+    built: BuiltCampus
+  }
+
+  beforeAll(async () => {
+    world = await loadRealCampusWorld()
+  })
+
+  afterAll(() => {
+    world?.built.dispose()
+  })
+
+  it('所有楼宇多边形顶点均在地形边界内，11 个精建地标落点畅通，drawCalls <= 80 且全部 viewpoint 不穿地', () => {
+    const { data, terrain, collision, built } = world
+
+    expect(built.stats.landmarkCount).toBe(11)
+    expect(built.stats.drawCalls).toBeLessThanOrEqual(80)
 
     for (const building of data.buildings) {
       for (let i = 0; i < building.ring.length; i++) {
@@ -325,6 +351,14 @@ describe('M1 全校可达性回归测试', () => {
         ).toBe(true)
       }
     }
+
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.2, 5000)
+    const nav = new Navigator({
+      camera,
+      terrain,
+      collision,
+      landmarks: data.landmarks,
+    })
 
     const landmarkMap = new Map(data.landmarks.map((lm) => [lm.id, lm]))
     for (const id of LANDMARK_IDS) {
@@ -337,13 +371,28 @@ describe('M1 全校可达性回归测试', () => {
       expect(Number.isFinite(feetY), `地标 ${id} 落点地形高程非有限值`).toBe(true)
       expect(
         collision.isBlocked(lp.x, lp.z, PLAYER_RADIUS - BLOCKED_CHECK_EPS, feetY),
-        `地标 ${id} (${lm.name}) 落点 (${lp.x.toFixed(2)}, ${lp.z.toFixed(2)}) 位于建筑或水体碰撞体内`,
+        `地标 ${id} (${lm.name}) 落点 (${lp.x.toFixed(2)}, ${lp.z.toFixed(2)}) 位于精建地标/建筑或水体碰撞体内`,
       ).toBe(false)
+
+      const vps = built.viewpointMap.get(id) ?? []
+      expect(vps.length, `地标 ${id} 至少需要 2 个 viewpoint`).toBeGreaterThanOrEqual(2)
+      for (const vp of vps) {
+        expect(terrain.inBounds(vp.target.x, vp.target.z), `viewpoint ${vp.id} 目标越界`).toBe(true)
+        nav.flyToViewpoint(vp, true)
+        expect(Number.isFinite(camera.position.x), `viewpoint ${vp.id} camera.x 非有限`).toBe(true)
+        expect(Number.isFinite(camera.position.y), `viewpoint ${vp.id} camera.y 非有限`).toBe(true)
+        expect(Number.isFinite(camera.position.z), `viewpoint ${vp.id} camera.z 非有限`).toBe(true)
+        const camGround = terrain.heightAt(camera.position.x, camera.position.z)
+        expect(
+          camera.position.y,
+          `viewpoint ${vp.id} 相机陷入地形以下 (camY=${camera.position.y.toFixed(2)}, ground=${camGround.toFixed(2)})`,
+        ).toBeGreaterThan(camGround + 0.5)
+      }
     }
   })
 
-  it('从校门 gate 出发可经路网真实步行到达其余全部 10 个地标', async () => {
-    const { data, terrain, collision } = await loadRealCampusWorld()
+  it('接入全部 11 个精建地标与林荫树阵后，从校门 gate 出发可经路网真实步行到达其余全部 10 个地标', () => {
+    const { data, terrain, collision } = world
     const landmarkMap = new Map(data.landmarks.map((lm) => [lm.id, lm]))
     const gate = landmarkMap.get('gate')
     expect(gate).toBeDefined()

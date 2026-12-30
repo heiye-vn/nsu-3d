@@ -14,7 +14,8 @@
     "build:single": "BUILD_MODE=single vite build",
     "verify:build": "node tools/verify-build.mjs",
     "validate:data": "node tools/validate-data.mjs",
-    "verify:m1": "npm run validate:data && npm test && npm run build && npm run build:single && npm run verify:build"
+    "verify:m1": "npm run validate:data && npm test && npm run build && npm run build:single && npm run verify:build",
+    "verify:m2": "npx tsc --noEmit && npm run verify:m1"
   },
   "dependencies": {
     "earcut": "^3.0.1",
